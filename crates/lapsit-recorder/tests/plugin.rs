@@ -87,7 +87,7 @@ fn plugin_source_takes_over_and_falls_back() {
     hub.serve_on(listener, Wire { min_interval_ms: 60, max_edge: 2560 }).unwrap();
 
     let capture = WithPlugin { hub: hub.clone(), fallback: world.clone() };
-    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100 };
+    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 300 };
     let (svc, handle) = Service::new(cfg, opts, store.clone(), world.clone(), capture);
     let name = format!("lapsit-test-plugin-{}.sock", std::process::id());
     ipc::serve(&name, handle).unwrap();
@@ -129,7 +129,7 @@ fn plugin_source_takes_over_and_falls_back() {
     wait_for(&mut c, "恢复", |s| s.state == RecState::Recording);
     expect_msg(&mut ws, "恢复取图", is_state(true));
 
-    // 5. 插件断开：同一次会话里退回窗口捕获
+    // 5. 插件断开：退回窗口捕获，来源变了，另起一次会话
     ws.close(None).unwrap();
     drop(ws);
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -137,15 +137,18 @@ fn plugin_source_takes_over_and_falls_back() {
         assert!(Instant::now() < deadline, "没退回窗口捕获");
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(wait_for(&mut c, "状态", |_| true).session_id.as_deref(), Some(session.as_str()));
+    let s = wait_for(&mut c, "窗口捕获的会话", |s| s.session_id.as_deref() != Some(session.as_str()));
+    assert_eq!(s.state, RecState::Recording);
+    let window_session = s.session_id.unwrap();
 
-    // 6. 插件又连上：换回插件，窗口捕获停掉
+    // 6. 插件又连上：换回插件，窗口捕获停掉，又是一次新会话
     let mut ws = connect(port);
     expect_msg(&mut ws, "换回插件后取图", is_state(true));
     assert!(world.0.lock().unwrap().sink.is_none(), "窗口捕获应该停了");
-    let before = wait_for(&mut c, "状态", |_| true).frames;
+    let s = wait_for(&mut c, "状态", |_| true);
+    assert!(s.session_id.as_deref() != Some(window_session.as_str()));
     send_frame(&mut ws, 96, 64, canvas(96, 64, 9));
-    wait_for(&mut c, "换回插件后存帧", |s| s.frames > before);
+    wait_for(&mut c, "换回插件后存帧", |x| x.frames > s.frames);
 
     // 7. 网页不能连
     let mut req = tungstenite::client::IntoClientRequest::into_client_request(format!("ws://127.0.0.1:{port}")).unwrap();
@@ -155,12 +158,13 @@ fn plugin_source_takes_over_and_falls_back() {
     assert_eq!(c.request(&Request::Shutdown).unwrap(), Response::Ok);
     svc_thread.join().unwrap();
 
-    // 仓库里：一次会话，来源是插件，帧是画布本身的尺寸
+    // 仓库里：三次会话，按来源分开；插件的帧是画布本身的尺寸
     let s = &store.artworks().unwrap()[0];
     let sessions = store.sessions(&s.id).unwrap();
-    assert_eq!(sessions.len(), 1);
-    assert_eq!(sessions[0].source, "ps-plugin");
+    let sources: Vec<&str> = sessions.iter().map(|x| x.source.as_str()).collect();
+    assert_eq!(sources, ["ps-plugin", "window", "ps-plugin"]);
+    assert!(sessions.iter().all(|x| x.closed));
     let frames = store.frames(&s.id).unwrap();
     assert!(frames.len() >= 4);
-    assert!(frames.iter().all(|f| (f.width, f.height) == (96, 64)));
+    assert!(frames.iter().all(|f| f.source == "ps-plugin" && (f.width, f.height) == (96, 64)));
 }

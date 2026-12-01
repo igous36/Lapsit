@@ -58,7 +58,7 @@ Photoshop 不是用 Creative Cloud 装的话，上面两种都会失败（找不
 装好后重启 PS，菜单“增效工具 → Lapsit”能打开状态面板，显示是否连上录制服务、是否在录。录制服务的日志里会有“PS 插件连上了”。
 
 设置在 `%LOCALAPPDATA%\Artikit\Lapsit\config.json`：帧仓库位置 `store_dir`、绑定的软件和画布区域 `bindings[].crop`
-（相对窗口的 0–1 坐标，不设就录整个窗口）、空闲多久暂停、黑名单应用、插件 `plugin.enabled` / `plugin.max_edge`（插件取图的长边，默认 2560）等。
+（相对窗口的 0–1 坐标，不设就录整个窗口）、空闲多久暂停、黑名单应用、插件 `plugin.enabled` / `plugin.max_edge`（插件取图的长边上限，默认 3072）等。
 
 ## 开发
 

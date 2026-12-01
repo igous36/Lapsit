@@ -85,8 +85,8 @@ pub fn guess_from_title(process: &str, title: &str) -> Option<ArtworkGuess> {
     // 2. 按软件的标题格式
     let proc = process.to_ascii_lowercase();
     let candidate = if proc.starts_with("photoshop") {
-        // "未标题-1 @ 66.7% (图层 1, RGB/8#) *"
-        title.split(" @ ").next().unwrap_or(title)
+        // "未标题-1 @ 66.7% (图层 1, RGB/8#) *"。没有 " @ " 的不是文档窗口（主页、启动时的对话框之类）
+        title.split_once(" @ ")?.0
     } else {
         // "名字 - 软件名"
         match title.rsplit_once(" - ") {
@@ -118,6 +118,8 @@ mod tests {
         assert_eq!(key("Photoshop.exe", "commission_03.psd @ 33.3% (Layer 1, RGB/8#) *").as_deref(), Some("commission_03.psd"));
         assert_eq!(key("Photoshop.exe", "未标题-1 @ 66.7% (图层 1, RGB/8#) *").as_deref(), Some("未标题-1"));
         assert_eq!(key("Photoshop.exe", "Adobe Photoshop 2025"), None);
+        // PS 启动时弹的对话框
+        assert_eq!(key("Photoshop.exe", "ccx_fnft_dialog_name"), None);
     }
 
     #[test]

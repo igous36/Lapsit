@@ -71,6 +71,9 @@ enum Cmd {
         /// 跳过缩放、平移造成的跳动帧
         #[arg(long)]
         skip_view_jumps: bool,
+        /// 有 PS 插件读的画布帧时也带上窗口截图帧（默认只用画布帧）
+        #[arg(long)]
+        all_sources: bool,
         /// 开头保留更多帧（1 是均匀）
         #[arg(long, default_value_t = 1.0)]
         early_density: f64,
@@ -179,6 +182,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             hold_end,
             fill,
             skip_view_jumps,
+            all_sources,
             early_density,
             preview,
             software,
@@ -203,6 +207,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                 long_edge: if preview { Some(480) } else { long_edge },
                 fill: fill.map(Fill::Color).unwrap_or(Fill::Blur),
                 early_density,
+                prefer_canvas: !all_sources,
                 ..Default::default()
             };
             let frames = store.frames(&art.id)?;

@@ -5,6 +5,9 @@
 //!
 //! 心跳里做：检查窗口还在不在、标题变没变（换了文档就换作品）、输入和前台情况（自动暂停）、
 //! 把变化门里待收的帧收下；没在录的时候，每隔一会儿找一次已绑定软件的窗口，找到就自动开录。
+//!
+//! 标题变成别的文档或认不出的样子时，要稳定一会儿才算数：PS 的标题偶尔会闪成应用名。
+//! 这期间送来的画面先压着，定下来之后再交给对应的会话。
 
 use crate::broadcast::Broadcaster;
 use crate::capture::{CaptureBackend, CaptureSession};
@@ -13,8 +16,9 @@ use crate::platform::{Platform, TargetWindow};
 use crate::sink::{frame_channel, FrameSink, FrameSource};
 use crate::writer::{EncodeSettings, Writer};
 use crossbeam_channel::{select, tick, unbounded, Receiver, Sender};
-use lapsit_core::activity::{Activity, PauseReason, RecState};
+use lapsit_core::activity::{Activity, Interval, PauseReason, RecState};
 use lapsit_core::artwork::{guess_from_title, ArtworkGuess};
+use lapsit_core::frame::Frame;
 use lapsit_core::gate::{ChangeGate, Kept};
 use lapsit_core::now_ms;
 use lapsit_core::protocol::{ArtworkRef, Event, Request, Response, Status};
@@ -27,11 +31,13 @@ pub struct ServiceOptions {
     pub tick_ms: u64,
     pub auto_start_every_ms: u64,
     pub checkpoint_every_ms: u64,
+    /// 标题换成别的文档（或认不出）要保持这么久才换作品或停录。
+    pub title_settle_ms: u64,
 }
 
 impl Default for ServiceOptions {
     fn default() -> Self {
-        Self { tick_ms: 500, auto_start_every_ms: 2000, checkpoint_every_ms: 60_000 }
+        Self { tick_ms: 500, auto_start_every_ms: 2000, checkpoint_every_ms: 60_000, title_settle_ms: 3000 }
     }
 }
 
@@ -58,6 +64,8 @@ struct Recording {
     window: TargetWindow,
     artwork: ArtworkMeta,
     session_id: String,
+    /// 这次会话的画面来源（`window`、`ps-plugin`），换来源就另起一次会话。
+    source: &'static str,
     capture: Option<Box<dyn CaptureSession>>,
     frames: u64,
 }
@@ -86,6 +94,10 @@ pub struct Service<P: Platform, C: CaptureBackend> {
     last_capture_restart_ms: u64,
     /// 上一次自动开录失败的原因。同样的错误只记一次日志（比如 PS 刚启动、窗口还没准备好时会连续失败）。
     last_auto_error: Option<String>,
+    /// 标题变成了别的文档或认不出的样子，还没稳定：新标题和第一次看到的时间。
+    title_pending: Option<(String, u64)>,
+    /// 标题没稳定时送来的最新画面，定下来以后再交给变化门。
+    held: Option<(Frame, u64)>,
 }
 
 enum Flow {
@@ -123,6 +135,8 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             logged_state: RecState::Idle,
             last_capture_restart_ms: 0,
             last_auto_error: None,
+            title_pending: None,
+            held: None,
         };
         (svc, ServiceHandle { requests: req_tx, events })
     }
@@ -199,8 +213,24 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         if self.rec.is_none() || !self.activity.is_capturing() {
             return;
         }
+        if self.title_pending.is_some() {
+            // 可能已经是新文档的画面了，先压着
+            self.held = Some((frame, t));
+            return;
+        }
         if let Some(k) = self.gate.offer(frame, t) {
             self.save(k);
+        }
+    }
+
+    /// 标题定下来了：压着的画面交给（可能已经换了的）当前会话。
+    fn release_held(&mut self) {
+        if let Some((frame, t)) = self.held.take() {
+            if self.rec.is_some() && self.activity.is_capturing() {
+                if let Some(k) = self.gate.offer(frame, t) {
+                    self.save(k);
+                }
+            }
         }
     }
 
@@ -214,25 +244,43 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         }
 
         // 窗口还在吗，标题变没变
-        let (handle, process, old_title) = {
+        let (handle, process, old_title, old_key) = {
             let r = self.rec.as_ref().expect("在录");
-            (r.window.handle, r.window.process.clone(), r.window.title.clone())
+            (r.window.handle, r.window.process.clone(), r.window.title.clone(), r.artwork.key.clone())
         };
-        match self.platform.window_title(handle) {
-            None => {
-                crate::log!("窗口没了，结束录制");
-                self.stop_recording(now, false);
-                return;
+        let Some(title) = self.platform.window_title(handle) else {
+            crate::log!("窗口没了，结束录制");
+            self.stop_recording(now, false);
+            return;
+        };
+        if title == old_title {
+            if self.title_pending.take().is_some() {
+                // 闪了一下又回来了：接着录
+                self.release_held();
             }
-            Some(title) if title != old_title => {
+        } else {
+            let guess = guess_from_title(&process, &title);
+            // 还是同一个文档（缩放比例、图层名变了）就不用等
+            let settled = guess.as_ref().is_some_and(|g| g.key == old_key) || {
+                let since = match &self.title_pending {
+                    Some((t, since)) if *t == title => *since,
+                    _ => {
+                        self.title_pending = Some((title.clone(), now));
+                        now
+                    }
+                };
+                now.saturating_sub(since) >= self.opts.title_settle_ms
+            };
+            if settled {
+                self.title_pending = None;
                 self.rec.as_mut().expect("在录").window.title = title.clone();
-                match guess_from_title(&process, &title) {
+                match guess {
                     None => {
                         crate::log!("认不出当前文档（{title}），结束录制");
                         self.stop_recording(now, false);
                         return;
                     }
-                    Some(g) if g.key != self.rec.as_ref().expect("在录").artwork.key => {
+                    Some(g) if g.key != old_key => {
                         if let Err(e) = self.switch_artwork(g, now) {
                             crate::log!("换作品失败：{e}");
                             self.stop_recording(now, false);
@@ -241,12 +289,12 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
                     }
                     Some(_) => {}
                 }
+                self.release_held();
             }
-            Some(_) => {}
         }
 
         // 捕获自己停了（系统休眠醒来、显卡驱动重置、PS 插件断开），或者有更好的来源了（插件连上）：
-        // 在同一次会话里换一个捕获接着录
+        // 换一个捕获接着录（来源变了就另起一次会话）
         let (dead, superseded) = match self.rec.as_ref().and_then(|r| r.capture.as_ref()) {
             Some(c) => (!c.is_alive(), c.superseded()),
             None => (false, false),
@@ -256,7 +304,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             if dead {
                 self.last_capture_restart_ms = now;
             }
-            let result = if again { Err(anyhow::anyhow!("10 秒内又断了")) } else { self.restart_capture() };
+            let result = if again { Err(anyhow::anyhow!("10 秒内又断了")) } else { self.restart_capture(now) };
             if let Err(e) = result {
                 crate::log!("捕获中断，结束这次会话，稍后自动重新开始：{e}");
                 self.stop_recording(now, false);
@@ -351,11 +399,14 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         self.last_checkpoint_ms = now;
         self.suppress = None;
         crate::log!("开始录制：{} / {}（会话 {}，来源 {}）", w.process, artwork.name, meta.id, capture.kind());
+        self.title_pending = None;
+        self.held = None;
         self.rec = Some(Recording {
             binding: b.clone(),
             window: w,
             artwork,
             session_id: meta.id,
+            source: capture.kind(),
             capture: Some(capture),
             frames: 0,
         });
@@ -363,43 +414,64 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         Ok(())
     }
 
-    /// 停掉当前捕获，重新开一个（可能换了来源），会话不变。
-    fn restart_capture(&mut self) -> anyhow::Result<()> {
+    /// 停掉当前捕获，重新开一个。来源变了（插件连上或断开）就另起一次会话：
+    /// 窗口截图带着界面、尺寸也不同，和画布帧分开放，导出时才好挑。
+    fn restart_capture(&mut self, now: u64) -> anyhow::Result<()> {
         let r = self.rec.as_mut().expect("在录");
         if let Some(c) = r.capture.take() {
             c.stop();
         }
-        let (window, crop) = (r.window.clone(), r.binding.crop);
+        let (window, crop, old) = (r.window.clone(), r.binding.crop, r.source);
         self.frames.clear();
+        self.held = None;
         self.frames.set_wanted(self.activity.is_capturing());
         let c = self.capture.start(&window, crop, self.cfg.capture_interval_ms, self.sink.clone())?;
-        crate::log!("画面来源换成 {}", c.kind());
+        let kind = c.kind();
         self.rec.as_mut().expect("在录").capture = Some(c);
-        Ok(())
+        if kind == old {
+            crate::log!("重新开始捕获（{kind}）");
+            return Ok(());
+        }
+        crate::log!("画面来源换成 {kind}，另起一次会话");
+        let artwork = self.rec.as_ref().expect("在录").artwork.clone();
+        self.rotate_session(artwork, kind, now)
     }
 
     /// 同一个窗口里换了文档：结束旧作品的会话，接着录新作品，捕获不停。
     fn switch_artwork(&mut self, g: ArtworkGuess, now: u64) -> anyhow::Result<()> {
+        let (process, source) = {
+            let r = self.rec.as_ref().expect("在录");
+            (r.window.process.clone(), r.source)
+        };
+        let artwork = self.store.find_or_create_artwork(&process, &g.key, &g.name, now)?;
+        crate::log!("换到作品 {}", artwork.name);
+        self.rotate_session(artwork, source, now)
+    }
+
+    /// 结束当前会话，马上接着开下一次（换了作品或画面来源）。录制状态照旧，手动暂停也保留。
+    fn rotate_session(&mut self, artwork: ArtworkMeta, source: &'static str, now: u64) -> anyhow::Result<()> {
         if let Some(k) = self.gate.flush(now) {
             self.save(k);
         }
-        self.close_session(now);
-        let process = self.rec.as_ref().expect("在录").window.process.clone();
-        let artwork = self.store.find_or_create_artwork(&process, &g.key, &g.name, now)?;
-        let meta = self.writer.begin(&artwork.id, "window", now)?;
-        crate::log!("换到作品 {}", artwork.name);
+        let intervals = self.activity.split(now);
+        self.finish_session(now, intervals);
+        let meta = self.writer.begin(&artwork.id, source, now)?;
         let r = self.rec.as_mut().expect("在录");
         r.artwork = artwork;
         r.session_id = meta.id;
+        r.source = source;
         r.frames = 0;
         self.gate.reset();
-        self.activity.start(now);
         self.state_changed();
         Ok(())
     }
 
     fn close_session(&mut self, now: u64) {
         let intervals = self.activity.stop(now);
+        self.finish_session(now, intervals);
+    }
+
+    fn finish_session(&mut self, now: u64, intervals: Vec<Interval>) {
         let active: u64 = intervals.iter().map(|i| i.end_ms - i.start_ms).sum();
         if let Some(r) = &self.rec {
             crate::log!("会话结束：{}，{} 帧，活跃 {} 秒，{} 段", r.artwork.name, r.frames, active / 1000, intervals.len());
@@ -422,6 +494,8 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         self.close_session(now);
         let rec = self.rec.take().expect("在录");
         self.frames.clear();
+        self.title_pending = None;
+        self.held = None;
         if manual {
             self.suppress = Some((rec.window.handle, rec.artwork.key.clone()));
         }

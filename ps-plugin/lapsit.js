@@ -4,6 +4,19 @@
 const OPEN = 1;
 
 /**
+ * 读画布时请求的尺寸：不超过 maxEdge 的最大一层 PS 缩略层级（每层长宽各减半，向上取整）。
+ * 正好是一层时 PS 直接给缓存好的平滑缩略图；随便给个尺寸它会从相邻层再缩放，笔画边缘出锯齿。
+ * 返回 null 表示原尺寸就不超过 maxEdge，不用缩。
+ */
+function pyramidSize(width, height, maxEdge) {
+  if (!(maxEdge > 0) || !(width > 0) || !(height > 0)) return null;
+  let d = 1;
+  while (Math.max(width, height) / d > maxEdge) d *= 2;
+  if (d === 1) return null;
+  return { width: Math.ceil(width / d), height: Math.ceil(height / d) };
+}
+
+/**
  * @param {object} env
  * @param {Function} env.WebSocket  WebSocket 构造函数
  * @param {string} env.url          录制服务地址
@@ -19,7 +32,7 @@ const OPEN = 1;
 function createLapsit(env) {
   let ws = null;
   let capturing = false;
-  let config = { min_interval_ms: 2000, max_edge: 2560 };
+  let config = { min_interval_ms: 2000, max_edge: 3072 };
   let retryMs = 2000;
   let lastGrab = -Infinity;
   let timer = null;
@@ -183,5 +196,5 @@ function createLapsit(env) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { createLapsit };
+  module.exports = { createLapsit, pyramidSize };
 }

@@ -7,7 +7,7 @@
 //!
 //! - 插件 → 服务：`{"type":"hello","ps_version":"..","plugin_version":".."}`，
 //!   `{"type":"frame","width":w,"height":h,"components":3|4,"doc_id":1,"doc_title":".."}` + 像素（RGB 或 RGBA，逐行紧排）
-//! - 服务 → 插件：`{"type":"config","min_interval_ms":2000,"max_edge":2560}`，
+//! - 服务 → 插件：`{"type":"config","min_interval_ms":2000,"max_edge":3072}`，
 //!   `{"type":"state","capturing":true}`（只有在录、没暂停时才取图，省 PS 的时间）
 
 use crate::capture::{CaptureBackend, CaptureSession};
@@ -31,13 +31,13 @@ pub struct PluginConfig {
     pub enabled: bool,
     /// 只监听 127.0.0.1。
     pub port: u16,
-    /// 插件取图时长边缩到多少。越大 PS 每次占用越久。
+    /// 插件取图的长边上限。插件按 PS 缩略层级取不超过它的最大一层（长宽逐次减半），越大 PS 每次占用越久。
     pub max_edge: u32,
 }
 
 impl Default for PluginConfig {
     fn default() -> Self {
-        Self { enabled: true, port: 47810, max_edge: 2560 }
+        Self { enabled: true, port: 47810, max_edge: 3072 }
     }
 }
 
