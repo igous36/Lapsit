@@ -70,6 +70,9 @@ executeAsModal + imaging.getPixels：整张画布的合成图，sRGB 8 位，长
 `WithPlugin` 包在窗口捕获外面：录 PS 时插件连着就用插件，不连着就用窗口捕获。会话中途插件连上，窗口捕获报告“被取代”，
 服务在同一次会话里换成插件；插件断开（PS 关了、插件重载），换回窗口捕获。服务会把“在录 / 暂停”推给插件，暂停时插件不取图。
 
+manifest 的网络权限写的是 `"domains": "all"`：写成 `ws://127.0.0.1:47810` 时 PS 2027 报 “Manifest entry not found”，拒绝连接。
+插件实际只连本机的录制服务。
+
 插件的逻辑在 `lapsit.js`，不直接碰 PS 接口（从 `index.js` 传进来），所以能在 Node 里测：`ps-plugin/test/lapsit.test.js` 用假时钟测限流、
 兜底、重试和重连；`crates/lapsit-recorder/tests/plugin_js.rs` 在 Node 里跑真的 `lapsit.js` 连真的录制服务。
 

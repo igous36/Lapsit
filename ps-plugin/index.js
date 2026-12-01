@@ -57,9 +57,9 @@ function render(s) {
     if (cls !== undefined) el.className = cls;
   };
   set("conn", s.connected ? "已连接录制服务" : "未连接录制服务", s.connected ? "ok" : "muted");
-  set("state", !s.connected ? "录制服务未运行时，不读取画布。" : s.capturing ? "录制中" : "待机（未录制或已暂停）", s.capturing ? "rec" : "muted");
+  set("state", !s.connected ? "未连接时不读取画布。" : s.capturing ? "录制中" : "待机（未录制或已暂停）", s.capturing ? "rec" : "muted");
   set("stats", s.sent > 0 ? `已发送 ${s.sent} 帧，上一次读取耗时 ${s.lastMs} ms` : "");
-  set("error", s.error ? `上一次读取失败：${s.error}` : "");
+  set("error", s.error || "");
 }
 
 const lapsit = createLapsit({

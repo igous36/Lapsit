@@ -50,6 +50,10 @@ cargo build --release
 & "C:\Program Files\Common Files\Adobe\Adobe Desktop Common\RemoteComponents\UPI\UnifiedPluginInstallerAgent\UnifiedPluginInstallerAgent.exe" /install target\lapsit-ps-plugin.ccx
 ```
 
+Photoshop 不是用 Creative Cloud 装的话，上面两种都会失败（找不到 Creative Cloud）。这时用管理员身份的 PowerShell 运行
+`powershell -NoProfile -ExecutionPolicy Bypass -File ps-plugin\install-sideload.ps1`：它把插件复制到 UXP 的外部插件目录，
+并在 `C:\ProgramData\Adobe\UXP\PluginsInfo\v1\PS.json` 里登记（原文件先备份）。
+
 开发时也可以在 PS 的“首选项 → 增效工具”里打开开发者模式，用 UXP Developer Tool 直接加载 `ps-plugin` 文件夹。
 装好后重启 PS，菜单“增效工具 → Lapsit”能打开状态面板，显示是否连上录制服务、是否在录。录制服务的日志里会有“PS 插件连上了”。
 

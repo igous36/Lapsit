@@ -1,4 +1,4 @@
-# 把插件打成 .ccx（就是带 manifest.json 的 zip），输出到 target\lapsit-ps-plugin.ccx。
+﻿# 把插件打成 .ccx（就是带 manifest.json 的 zip），输出到 target\lapsit-ps-plugin.ccx。
 # 用 Windows 自带的 tar 打包：PowerShell 5.1 的 Compress-Archive 会把路径写成反斜杠，安装时认不出 icons 目录。
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path

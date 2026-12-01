@@ -19,6 +19,6 @@
   ],
   "icons": [{ "width": 48, "height": 48, "path": "icons/plugin.png", "scale": [1, 2], "theme": ["all"], "species": ["pluginList"] }],
   "requiredPermissions": {
-    "network": { "domains": ["ws://127.0.0.1:47810", "ws://localhost:47810"] }
+    "network": { "domains": "all" }
   }
 }
