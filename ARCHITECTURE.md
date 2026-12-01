@@ -12,6 +12,7 @@ crates/
   lapsit-core/       平台无关，全部有单测：帧、变化门、录制状态、帧仓库、导出计划、ffmpeg、IPC 消息
   lapsit-recorder/   录制服务（独立后台进程）：窗口捕获、主循环、写入线程、本地 IPC
   lapsit-cli/        命令行 `lapsit`：控制录制服务、列作品、导出
+ps-plugin/           Photoshop UXP 插件：直接读画布，发给录制服务
 ```
 
 以后的界面放在 Artikit 启动器里（Tauri 2 + 原生 TypeScript，和 Peekit 一样），通过同一套 IPC 控制录制服务，导出直接调 `lapsit-core`。
@@ -48,6 +49,29 @@ crates/
 用户手动停掉后，同一个窗口里的同一张画不会马上又被自动开录，换了文档或重开软件才会。
 心跳里也看捕获线程还在不在：系统休眠醒来、显卡驱动重置时它可能自己停掉，这时结束当前会话，过约 10 秒自动开录再接上（同一张画多一次会话）。
 发布版不用 `panic = "abort"`，某个线程崩了不会拖垮整个服务；崩溃信息由 panic hook 写进日志。
+
+## Photoshop 插件来源
+
+窗口捕获录的是 PS 窗口：带工具栏和面板，缩放、平移时画面整个跳。插件（`ps-plugin/`）改为直接读文档的合成图：
+
+```
+PS 里画了一笔 → 历史记录变了（historyStateChanged 通知；另外每秒看一眼当前文档和历史记录兜底）
+  │ lapsit.js：只在服务说“在录”时取；每次至少等 300ms 让一笔画完，两次之间至少隔 gate.min_interval_ms
+  ▼
+executeAsModal + imaging.getPixels：整张画布的合成图，sRGB 8 位，长边缩到 plugin.max_edge（默认 2560）
+  │ 一条 JSON（尺寸、通道数、文档）+ 一条二进制消息（RGB / RGBA 像素）
+  ▼
+录制服务 plugin.rs：ws://127.0.0.1:47810，只认最新连上的插件，带 http(s) Origin 的连接一律拒绝（网页连不进来）
+  │ RGBA 铺在白底上 → 帧
+  ▼
+和窗口捕获同一个帧槽，后面变化门、写入、仓库都一样
+```
+
+`WithPlugin` 包在窗口捕获外面：录 PS 时插件连着就用插件，不连着就用窗口捕获。会话中途插件连上，窗口捕获报告“被取代”，
+服务在同一次会话里换成插件；插件断开（PS 关了、插件重载），换回窗口捕获。服务会把“在录 / 暂停”推给插件，暂停时插件不取图。
+
+插件的逻辑在 `lapsit.js`，不直接碰 PS 接口（从 `index.js` 传进来），所以能在 Node 里测：`ps-plugin/test/lapsit.test.js` 用假时钟测限流、
+兜底、重试和重连；`crates/lapsit-recorder/tests/plugin_js.rs` 在 Node 里跑真的 `lapsit.js` 连真的录制服务。
 
 ## 认作品
 
@@ -114,5 +138,7 @@ store/
 - `crates/lapsit-core/tests/export.rs`：真的跑 ffmpeg 导出 MP4 和 GIF，检查片长；机器上没有 ffmpeg 时跳过。
 - `crates/lapsit-recorder/tests/service.rs`：假窗口、假捕获，真主循环、写入线程、仓库和 IPC，走一遍自动开录、存帧、换文档、失焦暂停、
   手动停止不重开、关窗口结束、取帧、退出。
+- `crates/lapsit-recorder/tests/plugin.rs`：测试里用 WebSocket 客户端扮演插件，走一遍插件先连上再开录、存画布帧、暂停时通知插件停、
+  插件断开退回窗口捕获、重连换回插件、网页来源被拒。`plugin_js.rs` 用 Node 跑真的插件代码连录制服务（没有 Node 22+ 时跳过）。
 - Windows 专有代码（`capture.rs`、`platform.rs` 的 Windows 部分）只能在 Windows 上跑；CI 在 windows-latest 上编译并跑全部测试，
   真实捕获要在装了绘画软件的机器上手动试（见 README）。
