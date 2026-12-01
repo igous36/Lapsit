@@ -143,8 +143,8 @@ fn plugin_source_takes_over_and_falls_back() {
     let mut ws = connect(port);
     expect_msg(&mut ws, "换回插件后取图", is_state(true));
     assert!(world.0.lock().unwrap().sink.is_none(), "窗口捕获应该停了");
-    send_frame(&mut ws, 96, 64, canvas(96, 64, 9));
     let before = wait_for(&mut c, "状态", |_| true).frames;
+    send_frame(&mut ws, 96, 64, canvas(96, 64, 9));
     wait_for(&mut c, "换回插件后存帧", |s| s.frames > before);
 
     // 7. 网页不能连
