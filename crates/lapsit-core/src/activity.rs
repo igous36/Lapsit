@@ -170,6 +170,13 @@ impl Activity {
         closed + self.open_since.map(|s| now_ms.saturating_sub(s)).unwrap_or(0)
     }
 
+    /// 到 `t_ms` 那一刻为止的活跃时长，只算 `t_ms` 之前的部分。给帧记活跃时间用：
+    /// 帧在抓到之后才写下，用抓帧时间算才和帧上的时间对得上。
+    pub fn active_ms_at(&self, t_ms: u64) -> u64 {
+        let closed: u64 = self.closed.iter().map(|i| i.end_ms.min(t_ms).saturating_sub(i.start_ms)).sum();
+        closed + self.open_since.map(|s| t_ms.saturating_sub(s)).unwrap_or(0)
+    }
+
     /// 已经结束的活跃区间（不含正在进行的那段）。
     pub fn intervals(&self) -> &[Interval] {
         &self.closed
@@ -211,6 +218,22 @@ mod tests {
         assert_eq!(a.update(2000, blocked), Some(RecState::Paused(PauseReason::BlockedApp)));
         assert_eq!(a.update(3000, active()), Some(RecState::Recording));
         assert_eq!(a.active_ms(4000), 2000);
+    }
+
+    #[test]
+    fn active_at_capture_time() {
+        let mut a = Activity::new(ActivityConfig::default());
+        a.start(0);
+        let unfocused = Presence { target_foreground: false, ..active() };
+        a.update(10_000, unfocused);
+        a.update(30_000, active());
+        // 第一段里抓的帧只算到它自己那一刻
+        assert_eq!(a.active_ms_at(4_000), 4_000);
+        // 暂停那段里的时间点不再增长
+        assert_eq!(a.active_ms_at(20_000), 10_000);
+        // 第二段里
+        assert_eq!(a.active_ms_at(35_000), 15_000);
+        assert_eq!(a.active_ms_at(35_000), a.active_ms(35_000));
     }
 
     #[test]
