@@ -1,0 +1,108 @@
+# Lapsit 架构
+
+这份文档讲代码怎么组织、一帧怎么从绘画软件走到视频里、数据存在哪里。为什么这样设计（和 Procreate、CSP、Krita、OBS 等的对比）在
+[调研与架构方案](https://claude.ai/artifact/DHCK1LhbyaZ67Q2V8LQuQU) 里。
+
+## 整体
+
+Cargo 工作区，三个 crate：
+
+```
+crates/
+  lapsit-core/       平台无关，全部有单测：帧、变化门、录制状态、帧仓库、导出计划、ffmpeg、IPC 消息
+  lapsit-recorder/   录制服务（独立后台进程）：窗口捕获、主循环、写入线程、本地 IPC
+  lapsit-cli/        命令行 `lapsit`：控制录制服务、列作品、导出
+```
+
+以后的界面放在 Artikit 启动器里（Tauri 2 + 原生 TypeScript，和 Peekit 一样），通过同一套 IPC 控制录制服务，导出直接调 `lapsit-core`。
+
+录制服务是单独的进程，不跟启动器一起：启动器关掉、更新或崩溃时照常录。它只做采集和写盘，功能少、改动少，所以稳定。
+导出不在录制服务里做，ffmpeg 只在导出时启动。
+
+## 一帧怎么走
+
+```
+绘画软件窗口
+  │ Windows Graphics Capture，窗口内容变化时回调（capture.rs）
+  │ 系统支持时让系统把更新压到每 250ms 最多一次（Win11 24H2 起），不支持就自己限流
+  │ （自己限流时，停笔前最后不到 250ms 的变化要等下一次画面变化才收到，已知限制）
+  │ 只拷贝绑定里设的画布区域（GPU 上裁好再读回），不录光标和黄框
+  ▼
+最新帧槽（sink.rs）          只留最新一帧，主循环忙时中间的帧被覆盖，不排队
+  ▼
+主循环（service.rs）
+  │ 录制状态（core/activity.rs）：没输入 2 分钟、绘画软件不在前台、黑名单应用在前台 → 暂停，暂停时不收帧
+  │ 变化门（core/gate.rs）：缩成 128×128 灰度和上一张存下的比，变化格子少于 2 个就丢；
+  │   离上一张不到 2 秒的先放在待收位上，心跳时到了间隔再收，所以停笔那一刻的画面不会丢
+  ▼
+写入线程（writer.rs，后台优先级）
+  │ 长边超过 3840 才缩小 → JPEG 90；再出一张 256px 小图
+  │ 队列满了（磁盘太慢）就丢这一帧，绝不阻塞主循环
+  ▼
+帧仓库（core/store.rs）
+```
+
+主循环用 `crossbeam_channel::select!` 等三样东西：新画面、IPC 请求、500ms 心跳。心跳里检查窗口还在不在、标题变没变（换了文档就结束旧作品的会话、
+开新作品的会话，捕获不停）、输入和前台情况；没在录的时候每 2 秒找一次已绑定软件的窗口，认得出文档就自动开录。
+用户手动停掉后，同一个窗口里的同一张画不会马上又被自动开录，换了文档或重开软件才会。
+
+## 认作品
+
+`core/artwork.rs` 从窗口标题认出是哪张画：先找像文件名的片段（.psd、.kra、.clip、.sai2……），再按各软件的标题格式猜
+（PS 是“名字 @ 比例 (图层, 模式)”，其他多是“名字 - 软件名”）。只剩软件名（比如 PS 的主页）说明没打开文档，不录。
+作品 id 是“进程名 + 名字（小写）”的 FNV-1a 哈希，同一张画每次都落到同一个目录。
+
+## 帧仓库
+
+默认在 `%LOCALAPPDATA%\Artikit\Lapsit\store`（C 盘），`config.json` 里的 `store_dir` 可以改到别的盘。
+
+```
+store/
+  .lock                          写入方的仓库锁
+  artworks/<作品 id>/
+    artwork.json
+    sessions/<开始时间 UTC>/
+      session.json               closed=false 表示还在录或上次没正常结束
+      index.jsonl                每帧一行：seq、时间、活跃时长、变化比例、是否视图跳动、尺寸
+      frames/000001.jpg
+      thumbs/000001.jpg
+```
+
+不丢数据的几条规矩：
+
+- 帧图片先写 `.tmp`、刷盘、再改名；索引在图片之后追加并刷盘。所以索引里有的帧一定有文件。
+- `session.json` 也是写临时文件再改名；暂停时和每分钟写一次活跃时长。
+- 录制服务启动时拿仓库锁（`File::try_lock`，进程崩溃时系统自动释放），然后修复所有 closed=false 的会话：
+  删 `.tmp`、去掉索引末尾的半行和没有文件的帧、补上结束时间。拿不到锁说明已经有一个录制服务在写。
+- 命令行和其他模块用 `Store::open_read_only`，不拿锁、不修复，录制中也能读到已经写完的帧。
+
+活跃时长按会话记在每帧上（会话内累计），读的时候 `Store::frames` 把各次会话接起来，累计到整个作品。
+自动因为没输入而暂停时，活跃区间结束在最后一次输入那一刻，等待的那 2 分钟不算。
+
+## 导出
+
+`core/plan.rs` 算导出计划，`core/ffmpeg.rs` 跑 ffmpeg：
+
+1. 选帧：可按时间范围；可跳过视图跳动帧（最后一帧总保留）。
+2. 片长：给目标总时长（含首尾停留），或按倍速。帧太多放不下时按活跃时间均匀抽帧，`early_density > 1` 时开头更密；首尾帧一定保留。
+3. 每帧显示时长 = 1/fps + 剩余时长按“到下一帧的活跃时间”分配，单帧权重封顶在中位数的 4 倍（反复缩放看图的那段不会拖很久）。
+4. 开头可先放成图（`hold_start`），结尾成图停留（`hold_end`）。
+5. 写 ffconcat 清单（每帧一行路径加时长），ffmpeg 直接读仓库里的 JPEG，不复制、不先合成中间文件。
+6. 滤镜：缩放到画幅，空白处模糊垫底或纯色，`fps` 转成固定帧率；GIF 用 palettegen / paletteuse。
+7. 编码器按 NVENC → QSV → AMF → libx264 的顺序试，失败就换下一个；`-progress pipe:1` 读进度。
+
+## IPC
+
+本地 socket（Windows 上是命名管道 `artikit-lapsit-recorder.sock`），一行一个 JSON，消息定义在 `core/protocol.rs`：
+`status`、`start`、`stop`、`pause`、`resume`、`drop_recent`、`frame_at`、`subscribe`、`shutdown`。
+`subscribe` 之后这个连接持续收到事件：`state`（Kit 和磁贴）、`frame_saved`、`session_closed`（带活跃区间，Tallyit 用）。
+
+## 测试
+
+- `lapsit-core` 的单测覆盖帧缩放、变化门（含停笔前最后一笔、撤销回去）、录制状态（含空闲退时）、仓库（跨会话接续、崩溃修复、仓库锁、删最近几分钟）、
+  导出计划（片长、抽帧、封顶）、ffmpeg 参数和进度解析。
+- `crates/lapsit-core/tests/export.rs`：真的跑 ffmpeg 导出 MP4 和 GIF，检查片长；机器上没有 ffmpeg 时跳过。
+- `crates/lapsit-recorder/tests/service.rs`：假窗口、假捕获，真主循环、写入线程、仓库和 IPC，走一遍自动开录、存帧、换文档、失焦暂停、
+  手动停止不重开、关窗口结束、取帧、退出。
+- Windows 专有代码（`capture.rs`、`platform.rs` 的 Windows 部分）只能在 Windows 上跑；CI 在 windows-latest 上编译并跑全部测试，
+  真实捕获要在装了绘画软件的机器上手动试（见 README）。
