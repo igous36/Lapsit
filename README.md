@@ -13,8 +13,10 @@ Artikit 的延时录制模块：画画时在后台安静地录，只存画面有
 
 - 录制服务 `lapsit-recorder`：后台进程，打开已绑定的绘画软件（默认 Photoshop、SAI2、CSP、Krita）并打开文档时自动开录，
   从窗口标题认出是哪张画，换文档自动换作品，关掉窗口自动结束。
+- Photoshop 插件（`ps-plugin/`）：装上以后录 PS 时直接读画布的合成图，只有画布本身，不带界面，缩放、平移也不影响；
+  插件没连上时自动退回窗口录制。
 - 命令行 `lapsit`：查看状态、开始 / 停止 / 暂停、删掉最近几分钟、列出作品、导出 MP4 或 GIF。
-- 界面、PS 插件、SAI2 读内存、CSP / Procreate 导入在后面的版本做。
+- 界面、SAI2 读内存、CSP / Procreate 导入在后面的版本做。
 
 ## 在 Windows 上试
 
@@ -34,13 +36,31 @@ cargo build --release
 
 开着 Photoshop 时内存可能不够并行编译（rustc 报 memory allocation failed），用 `cargo build --release -j 1`。
 
+### 装 Photoshop 插件
+
+需要 Photoshop 2023（24.2）或更新。
+
+```powershell
+.\ps-plugin\package.ps1     # 打出 target\lapsit-ps-plugin.ccx（CI 的 Windows 任务也会产出这个文件）
+```
+
+双击 `.ccx` 用 Creative Cloud 安装，或者用命令行：
+
+```powershell
+& "C:\Program Files\Common Files\Adobe\Adobe Desktop Common\RemoteComponents\UPI\UnifiedPluginInstallerAgent\UnifiedPluginInstallerAgent.exe" /install target\lapsit-ps-plugin.ccx
+```
+
+开发时也可以在 PS 的“首选项 → 增效工具”里打开开发者模式，用 UXP Developer Tool 直接加载 `ps-plugin` 文件夹。
+装好后重启 PS，菜单“增效工具 → Lapsit”能打开状态面板，显示是否连上录制服务、是否在录。录制服务的日志里会有“PS 插件连上了”。
+
 设置在 `%LOCALAPPDATA%\Artikit\Lapsit\config.json`：帧仓库位置 `store_dir`、绑定的软件和画布区域 `bindings[].crop`
-（相对窗口的 0–1 坐标，不设就录整个窗口）、空闲多久暂停、黑名单应用等。
+（相对窗口的 0–1 坐标，不设就录整个窗口）、空闲多久暂停、黑名单应用、插件 `plugin.enabled` / `plugin.max_edge`（插件取图的长边，默认 2560）等。
 
 ## 开发
 
 ```sh
-cargo test --workspace          # 有 ffmpeg 时会跑真实导出的端到端测试
+cargo test --workspace          # 有 ffmpeg 时会跑真实导出的端到端测试；有 Node 22+ 时会让插件代码连真的录制服务
+node --test ps-plugin/test/lapsit.test.js   # 插件逻辑的单测
 cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc   # 在 Linux 上也能检查 Windows 代码
 ```
 
