@@ -1,1 +1,242 @@
-fn main(){}
+//! `lapsit` 命令行：在界面做出来之前，用它控制录制服务、查看作品、导出视频。
+
+use anyhow::{bail, Context};
+use clap::{Parser, Subcommand};
+use lapsit_core::ffmpeg::{self, Encoder};
+use lapsit_core::plan::{plan, Aspect, ExportOptions, Fill};
+use lapsit_core::protocol::{Event, Request, Response, Status, SOCKET_NAME};
+use lapsit_core::store::Store;
+use lapsit_recorder::config::{default_data_dir, Config};
+use lapsit_recorder::ipc::Client;
+use std::io::Write;
+use std::path::PathBuf;
+
+#[derive(Parser)]
+#[command(name = "lapsit", version, about = "Lapsit 延时录制")]
+struct Cli {
+    /// 数据目录（默认 %LOCALAPPDATA%\Artikit\Lapsit）
+    #[arg(long, global = true)]
+    data_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// 录制服务现在的状态
+    Status,
+    /// 开始录（不给绑定名就录第一个找得到的已绑定软件）
+    Start { binding: Option<String> },
+    /// 停止录制
+    Stop,
+    /// 暂停
+    Pause,
+    /// 继续
+    Resume,
+    /// 删掉当前会话最近几分钟的帧
+    DropRecent { minutes: u32 },
+    /// 持续打印录制服务的事件
+    Watch,
+    /// 退出录制服务
+    Shutdown,
+    /// 列出作品
+    Artworks,
+    /// 把一张作品导出成视频
+    Export {
+        /// 作品 id（`lapsit artworks` 里看），或者作品名
+        artwork: String,
+        /// 输出文件，.mp4 或 .gif
+        #[arg(short, long)]
+        out: PathBuf,
+        /// 目标总时长，秒（含首尾停留）
+        #[arg(long, default_value_t = 30.0)]
+        target: f64,
+        /// 画幅：original、16:9、9:16、1:1、4:5
+        #[arg(long, default_value = "original")]
+        aspect: String,
+        /// 输出长边像素
+        #[arg(long)]
+        long_edge: Option<u32>,
+        #[arg(long, default_value_t = 30)]
+        fps: u32,
+        /// 开头先放几秒成图
+        #[arg(long, default_value_t = 0.0)]
+        hold_start: f64,
+        /// 结尾成图停留几秒
+        #[arg(long, default_value_t = 3.0)]
+        hold_end: f64,
+        /// 空白处填纯色（"#RRGGBB"），不给就模糊垫底
+        #[arg(long)]
+        fill: Option<String>,
+        /// 跳过缩放、平移造成的跳动帧
+        #[arg(long)]
+        skip_view_jumps: bool,
+        /// 开头保留更多帧（1 是均匀）
+        #[arg(long, default_value_t = 1.0)]
+        early_density: f64,
+        /// 先出 480p 预览
+        #[arg(long)]
+        preview: bool,
+        /// 只用 x264（不试显卡编码）
+        #[arg(long)]
+        software: bool,
+        /// ffmpeg 路径
+        #[arg(long)]
+        ffmpeg: Option<PathBuf>,
+    },
+}
+
+fn main() {
+    if let Err(e) = run(Cli::parse()) {
+        eprintln!("出错了：{e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn fmt_ms(ms: u64) -> String {
+    let s = ms / 1000;
+    format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
+fn print_status(s: &Status) {
+    let art = s.artwork.as_ref().map(|a| a.name.as_str()).unwrap_or("-");
+    println!(
+        "{:?}  软件 {}  作品 {}  帧 {}  活跃 {}  仓库 {}",
+        s.state,
+        s.app.as_deref().unwrap_or("-"),
+        art,
+        s.frames,
+        fmt_ms(s.active_ms),
+        s.store_dir
+    );
+}
+
+fn call(req: Request) -> anyhow::Result<()> {
+    let mut c = Client::connect(SOCKET_NAME).context("连不上录制服务，它在运行吗？")?;
+    match c.request(&req)? {
+        Response::Status(s) => print_status(&s),
+        Response::Ok => println!("好"),
+        Response::Error { message } => bail!(message),
+        other => println!("{other:?}"),
+    }
+    Ok(())
+}
+
+fn run(cli: Cli) -> anyhow::Result<()> {
+    let data_dir = cli.data_dir.unwrap_or_else(default_data_dir);
+    match cli.cmd {
+        Cmd::Status => call(Request::Status),
+        Cmd::Start { binding } => call(Request::Start { binding }),
+        Cmd::Stop => call(Request::Stop),
+        Cmd::Pause => call(Request::Pause),
+        Cmd::Resume => call(Request::Resume),
+        Cmd::DropRecent { minutes } => call(Request::DropRecent { minutes }),
+        Cmd::Shutdown => call(Request::Shutdown),
+        Cmd::Watch => {
+            let mut c = Client::connect(SOCKET_NAME).context("连不上录制服务，它在运行吗？")?;
+            if let Response::Status(s) = c.request(&Request::Subscribe)? {
+                print_status(&s);
+            }
+            loop {
+                match c.read_message()? {
+                    Response::Event(Event::State(s)) => print_status(&s),
+                    Response::Event(Event::FrameSaved { seq, .. }) => println!("  存下第 {seq} 帧"),
+                    Response::Event(Event::SessionClosed { session_id, frames, active_ms, .. }) => {
+                        println!("  会话 {session_id} 结束：{frames} 帧，活跃 {}", fmt_ms(active_ms))
+                    }
+                    other => println!("{other:?}"),
+                }
+            }
+        }
+        Cmd::Artworks => {
+            let store = open_store(&data_dir)?;
+            for a in store.artworks()? {
+                let sessions = store.sessions(&a.id)?;
+                let frames: u64 = sessions.iter().map(|s| s.frames).sum();
+                let active: u64 = sessions.iter().map(|s| s.active_ms).sum();
+                let mb = store.usage_bytes(&a.id)? as f64 / 1_048_576.0;
+                println!(
+                    "{}  {}  {}  {} 次会话  {} 帧  活跃 {}  {:.1} MB",
+                    a.id,
+                    a.name,
+                    a.app,
+                    sessions.len(),
+                    frames,
+                    fmt_ms(active),
+                    mb
+                );
+            }
+            Ok(())
+        }
+        Cmd::Export {
+            artwork,
+            out,
+            target,
+            aspect,
+            long_edge,
+            fps,
+            hold_start,
+            hold_end,
+            fill,
+            skip_view_jumps,
+            early_density,
+            preview,
+            software,
+            ffmpeg: ffmpeg_path,
+        } => {
+            let store = open_store(&data_dir)?;
+            let arts = store.artworks()?;
+            let art = arts
+                .iter()
+                .find(|a| a.id == artwork)
+                .or_else(|| arts.iter().find(|a| a.name.eq_ignore_ascii_case(&artwork)))
+                .with_context(|| format!("没有作品 {artwork}"))?;
+            let aspect = Aspect::parse(&aspect).with_context(|| format!("不认识的画幅 {aspect}"))?;
+            let gif = out.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"));
+            let opts = ExportOptions {
+                target_secs: Some(target),
+                fps: if gif { fps.min(15) } else { fps },
+                hold_start_secs: hold_start,
+                hold_end_secs: hold_end,
+                skip_view_jumps,
+                aspect,
+                long_edge: if preview { Some(480) } else { long_edge },
+                fill: fill.map(Fill::Color).unwrap_or(Fill::Blur),
+                early_density,
+                ..Default::default()
+            };
+            let frames = store.frames(&art.id)?;
+            let p = plan(&frames, &opts)?;
+            let candidates: Vec<PathBuf> = ffmpeg_path.into_iter().chain([data_dir.join("ffmpeg").join("ffmpeg.exe")]).collect();
+            let ff = ffmpeg::locate(&candidates).context("找不到 ffmpeg：用 --ffmpeg 指定，或放到数据目录的 ffmpeg 文件夹")?;
+            let encoders: Vec<Encoder> = if gif {
+                vec![Encoder::Gif]
+            } else if software {
+                vec![Encoder::X264]
+            } else {
+                ffmpeg::VIDEO_PREFERENCE.to_vec()
+            };
+            println!(
+                "{}：{} 帧里用 {} 帧，{}×{}，{:.1} 秒",
+                art.name,
+                frames.len(),
+                p.frames.len(),
+                p.out_width,
+                p.out_height,
+                p.total_secs
+            );
+            let used = ffmpeg::export(&ff, &p, &out, &encoders, |v| {
+                print!("\r导出中 {:>3.0}%", v * 100.0);
+                let _ = std::io::stdout().flush();
+            })?;
+            println!("\r导出完成（{}）：{}", used.ffmpeg_name(), out.display());
+            Ok(())
+        }
+    }
+}
+
+fn open_store(data_dir: &std::path::Path) -> anyhow::Result<Store> {
+    let cfg = Config::load_or_init(&data_dir.join("config.json"))?;
+    // 只读：录制服务可能正在写，修复由它负责
+    Ok(Store::open_read_only(cfg.store_dir(data_dir))?)
+}

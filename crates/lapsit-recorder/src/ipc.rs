@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 pub fn serve(name: &str, handle: ServiceHandle) -> io::Result<JoinHandle<()>> {
     let ns = name.to_ns_name::<GenericNamespaced>()?;
     let listener = ListenerOptions::new().name(ns).create_sync()?;
-    Ok(std::thread::Builder::new().name("lapsit-ipc".into()).spawn(move || {
+    std::thread::Builder::new().name("lapsit-ipc".into()).spawn(move || {
         for conn in listener.incoming() {
             match conn {
                 Ok(c) => {
@@ -22,7 +22,7 @@ pub fn serve(name: &str, handle: ServiceHandle) -> io::Result<JoinHandle<()>> {
                 Err(e) => crate::log!("IPC 连接失败：{e}"),
             }
         }
-    })?)
+    })
 }
 
 fn write_line(mut w: impl Write, resp: &Response) -> io::Result<()> {
@@ -74,11 +74,11 @@ impl Client {
         let mut line = serde_json::to_vec(req).map_err(io::Error::other)?;
         line.push(b'\n');
         self.reader.get_mut().write_all(&line)?;
-        self.next()
+        self.read_message()
     }
 
     /// 读下一条回复或事件。
-    pub fn next(&mut self) -> io::Result<Response> {
+    pub fn read_message(&mut self) -> io::Result<Response> {
         let mut s = String::new();
         if self.reader.read_line(&mut s)? == 0 {
             return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "录制服务断开了"));

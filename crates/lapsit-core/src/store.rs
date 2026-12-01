@@ -27,6 +27,8 @@ pub enum StoreError {
     Json { path: PathBuf, source: serde_json::Error },
     #[error("找不到作品 {0}")]
     NoArtwork(String),
+    #[error("帧仓库 {0} 正被另一个录制服务使用")]
+    Locked(PathBuf),
 }
 
 type Result<T> = std::result::Result<T, StoreError>;
@@ -105,6 +107,8 @@ pub struct RecoveryReport {
 
 pub struct Store {
     root: PathBuf,
+    /// 写入方持有仓库锁，进程退出（包括崩溃）时系统自动释放。
+    _lock: Option<File>,
 }
 
 /// 写 JSON：先写临时文件再改名，写到一半断电也不会留下坏文件。
@@ -160,14 +164,32 @@ fn frame_name(seq: u64) -> String {
 }
 
 impl Store {
-    /// 打开（没有就建）仓库，并修复上次没正常结束的会话。
+    /// 以写入方身份打开（没有就建）仓库：拿到仓库锁，并修复上次没正常结束的会话。
+    /// 同一时间只能有一个写入方（录制服务）。
     pub fn open(root: impl Into<PathBuf>) -> Result<(Store, RecoveryReport)> {
         let root = root.into();
         let artworks = root.join("artworks");
         fs::create_dir_all(&artworks).map_err(io_err(&artworks))?;
-        let store = Store { root };
+        let lock_path = root.join(".lock");
+        let lock = OpenOptions::new().create(true).truncate(false).write(true).open(&lock_path).map_err(io_err(&lock_path))?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => return Err(StoreError::Locked(root)),
+            Err(fs::TryLockError::Error(e)) => return Err(io_err(&lock_path)(e)),
+        }
+        let store = Store { root, _lock: Some(lock) };
         let report = store.recover()?;
         Ok((store, report))
+    }
+
+    /// 只读打开（命令行、导出、其他模块用）：不拿锁，不修复，正在录的会话照常读到已写完的帧。
+    pub fn open_read_only(root: impl Into<PathBuf>) -> Result<Store> {
+        let root = root.into();
+        let artworks = root.join("artworks");
+        if !artworks.is_dir() {
+            return Err(StoreError::Io { path: artworks, source: io::ErrorKind::NotFound.into() });
+        }
+        Ok(Store { root, _lock: None })
     }
 
     pub fn root(&self) -> &Path {
@@ -617,6 +639,7 @@ mod tests {
         assert!(!sdir.join("frames/000004.jpg.tmp").exists());
         assert_eq!(s.frames(&art_id).unwrap().len(), 2);
         // 再打开一次什么都不用修
+        drop(s);
         let (_, again) = Store::open(dir.path()).unwrap();
         assert_eq!(again, RecoveryReport::default());
     }
@@ -637,6 +660,23 @@ mod tests {
         let frames = s.frames(&art.id).unwrap();
         assert_eq!(frames.iter().map(|f| f.seq).collect::<Vec<_>>(), vec![1, 2, 3, 6]);
         assert!(!dir.path().join("artworks").join(&art.id).join("sessions").join(&frames[0].session_id).join("frames/000004.jpg").exists());
+    }
+
+    #[test]
+    fn single_writer_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = Store::open(dir.path()).unwrap();
+        let art = s.find_or_create_artwork("ps", "k", "K", 0).unwrap();
+        let mut w = s.begin_session(&art.id, "window", 0).unwrap();
+        add(&mut w, 0, 0);
+        // 录制中，第二个写入方打不开；只读方能读到已写完的帧，且不会把会话“修”成已结束
+        assert!(matches!(Store::open(dir.path()), Err(StoreError::Locked(_))));
+        let ro = Store::open_read_only(dir.path()).unwrap();
+        assert_eq!(ro.frames(&art.id).unwrap().len(), 1);
+        assert!(!ro.sessions(&art.id).unwrap()[0].closed);
+        drop(w);
+        drop(s);
+        assert!(Store::open(dir.path()).is_ok());
     }
 
     #[test]
