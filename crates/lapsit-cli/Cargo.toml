@@ -1,0 +1,16 @@
+[package]
+name = "lapsit-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lapsit"
+path = "src/main.rs"
+
+[dependencies]
+lapsit-core = { path = "../lapsit-core" }
+serde_json.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+dirs.workspace = true

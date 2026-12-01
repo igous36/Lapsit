@@ -1,0 +1,142 @@
+//! 从绘画软件的窗口标题认出当前是哪张画。
+//!
+//! 同一张画跨多天、多次打开，要接到同一个作品下面，所以先找标题里像文件名的部分
+//! （带 .psd、.kra、.clip 这类扩展名），找不到再按各软件的标题格式猜。
+//! 认不出来（比如 PS 的主页，没有打开文档）返回 `None`，这时不录。
+
+/// 认出来的作品：`key` 用来比较是不是同一张，`name` 给人看。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtworkGuess {
+    pub key: String,
+    pub name: String,
+}
+
+const ART_EXTENSIONS: &[&str] = &[
+    "psd", "psb", "kra", "clip", "sai", "sai2", "ora", "xcf", "mdp", "procreate", "png", "jpg", "jpeg", "tif",
+    "tiff", "webp", "bmp", "cmc", "lip",
+];
+
+/// 已知软件名，标题里只有这些词时说明没打开文档。
+const APP_NAMES: &[&str] = &[
+    "adobe photoshop",
+    "photoshop",
+    "krita",
+    "clip studio paint",
+    "painttool sai",
+    "sai",
+    "medibang paint",
+    "firealpaca",
+    "aseprite",
+];
+
+fn has_art_extension(token: &str) -> bool {
+    match token.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => {
+            let ext = ext.to_ascii_lowercase();
+            ART_EXTENSIONS.contains(&ext.as_str())
+        }
+        _ => false,
+    }
+}
+
+/// 软件名后面可以跟的版本号一类的词，比如 "Adobe Photoshop 2025"、"PaintTool SAI Ver.2 (64bit)"。
+fn is_version_word(token: &str) -> bool {
+    let alnum: String = token.chars().filter(|c| c.is_alphanumeric()).collect();
+    alnum.is_empty()
+        || alnum.chars().all(|c| c.is_ascii_digit())
+        || ["ver", "cc", "x64", "64bit", "32bit", "pro", "ex", "debut", "beta"].iter().any(|w| alnum == *w)
+        || alnum.starts_with("ver")
+        || alnum.starts_with("preview")
+}
+
+/// 整个字符串只是软件名（可带版本号），说明没有打开文档。
+fn is_app_name(s: &str) -> bool {
+    let lower = s.trim().to_lowercase();
+    APP_NAMES.iter().any(|n| match lower.strip_prefix(n) {
+        Some(rest) => {
+            (rest.is_empty() || rest.starts_with([' ', '(', '-']))
+                && rest.split_whitespace().all(is_version_word)
+        }
+        None => false,
+    })
+}
+
+/// 去掉标题里表示“未保存”的星号。
+fn strip_dirty_marks(s: &str) -> &str {
+    s.trim().trim_start_matches('*').trim_end_matches('*').trim()
+}
+
+pub fn guess_from_title(process: &str, title: &str) -> Option<ArtworkGuess> {
+    let title = strip_dirty_marks(title);
+    if title.is_empty() {
+        return None;
+    }
+
+    // 1. 标题里有像文件名的片段（文件名本身可能带空格，所以从扩展名往前找到分隔符）
+    let separators = ['[', ']', '(', ')', '<', '>', '|', '"', '\t'];
+    for part in title.split(|c| separators.contains(&c)).flat_map(|p| p.split(" - ")).flat_map(|p| p.split(" @ ")) {
+        let part = strip_dirty_marks(part);
+        let name = part.rsplit(['/', '\\']).next().unwrap_or(part).trim();
+        if has_art_extension(name) {
+            return Some(make(name));
+        }
+    }
+
+    // 2. 按软件的标题格式
+    let proc = process.to_ascii_lowercase();
+    let candidate = if proc.starts_with("photoshop") {
+        // "未标题-1 @ 66.7% (图层 1, RGB/8#) *"
+        title.split(" @ ").next().unwrap_or(title)
+    } else {
+        // "名字 - 软件名"
+        match title.rsplit_once(" - ") {
+            Some((left, right)) if is_app_name(right) => left,
+            _ => title,
+        }
+    };
+    let candidate = strip_dirty_marks(candidate);
+    if candidate.is_empty() || is_app_name(candidate) {
+        return None;
+    }
+    Some(make(candidate))
+}
+
+fn make(name: &str) -> ArtworkGuess {
+    ArtworkGuess { key: name.to_lowercase(), name: name.to_string() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(p: &str, t: &str) -> Option<String> {
+        guess_from_title(p, t).map(|g| g.name)
+    }
+
+    #[test]
+    fn photoshop_titles() {
+        assert_eq!(key("Photoshop.exe", "commission_03.psd @ 33.3% (Layer 1, RGB/8#) *").as_deref(), Some("commission_03.psd"));
+        assert_eq!(key("Photoshop.exe", "未标题-1 @ 66.7% (图层 1, RGB/8#) *").as_deref(), Some("未标题-1"));
+        assert_eq!(key("Photoshop.exe", "Adobe Photoshop 2025"), None);
+    }
+
+    #[test]
+    fn file_name_with_spaces_and_path() {
+        assert_eq!(key("krita.exe", "[*]my cat.kra - Krita").as_deref(), Some("my cat.kra"));
+        assert_eq!(key("sai2.exe", r"PaintTool SAI Ver.2 - [D:\art\sky.sai2]").as_deref(), Some("sky.sai2"));
+    }
+
+    #[test]
+    fn generic_suffix() {
+        assert_eq!(key("CLIPStudioPaint.exe", "Page 1 - CLIP STUDIO PAINT").as_deref(), Some("Page 1"));
+        assert_eq!(key("krita.exe", "Krita"), None);
+        assert_eq!(key("x.exe", "   "), None);
+    }
+
+    #[test]
+    fn same_artwork_same_key() {
+        let a = guess_from_title("Photoshop.exe", "Sky.psd @ 50% (RGB/8)").unwrap();
+        let b = guess_from_title("Photoshop.exe", "sky.PSD @ 25% (Layer 3, RGB/8) *").unwrap();
+        assert_eq!(a.key, b.key);
+    }
+}
