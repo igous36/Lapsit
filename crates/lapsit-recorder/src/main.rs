@@ -36,7 +36,13 @@ fn main() {
 
 fn run(data_dir: PathBuf, socket: &str) -> anyhow::Result<()> {
     std::fs::create_dir_all(&data_dir)?;
-    log::init(&data_dir.join("recorder.log"));
+    let log_path = log::init(&data_dir.join("recorder.log"));
+    lapsit_recorder::log!(
+        "录制服务 {} 启动中（PID {}），日志 {}",
+        env!("CARGO_PKG_VERSION"),
+        std::process::id(),
+        log_path.as_deref().map(|p| p.display().to_string()).unwrap_or_else(|| "写不了".into())
+    );
     // 哪个线程崩了都记进日志：发布版没有控制台，不记就什么都看不到
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
