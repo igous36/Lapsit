@@ -44,7 +44,8 @@ function createLapsit(env) {
     try {
       sock = new env.WebSocket(env.url);
     } catch (e) {
-      status.error = String((e && e.message) || e);
+      status.error = `连接失败：${(e && e.message) || e}`;
+      report();
       retry();
       return;
     }
@@ -137,7 +138,7 @@ function createLapsit(env) {
       status.error = "";
     } catch (e) {
       // 比如 PS 正弹着对话框：过一会儿再试，最多两次，之后等下一笔
-      status.error = String((e && e.message) || e);
+      status.error = `读取画布失败：${(e && e.message) || e}`;
       if (retriesLeft > 0) {
         retriesLeft -= 1;
         dirty = true;
