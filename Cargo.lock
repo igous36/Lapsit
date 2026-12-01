@@ -255,6 +255,7 @@ dependencies = [
  "clap",
  "dirs",
  "lapsit-core",
+ "lapsit-recorder",
  "serde_json",
 ]
 

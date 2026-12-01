@@ -175,7 +175,7 @@ fn auto_start_switch_pause_stop() {
     let mut got_saved = false;
     let mut closed = 0;
     let mut paused = false;
-    while let Ok(Response::Event(e)) = events.next() {
+    while let Ok(Response::Event(e)) = events.read_message() {
         match e {
             Event::FrameSaved { .. } => got_saved = true,
             Event::SessionClosed { .. } => closed += 1,

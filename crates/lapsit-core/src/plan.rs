@@ -311,7 +311,7 @@ mod tests {
         let opts = |d| ExportOptions { target_secs: Some(1.0), hold_end_secs: 0.0, early_density: d, ..Default::default() };
         let uniform = plan(&fs, &opts(1.0)).unwrap();
         let early = plan(&fs, &opts(2.0)).unwrap();
-        let mid = |p: &RenderPlan| p.frames.iter().filter(|f| f.path < PathBuf::from("/f/000500.jpg")).count();
+        let mid = |p: &RenderPlan| p.frames.iter().filter(|f| f.path.as_path() < std::path::Path::new("/f/000500.jpg")).count();
         assert!(mid(&early) > mid(&uniform));
     }
 
