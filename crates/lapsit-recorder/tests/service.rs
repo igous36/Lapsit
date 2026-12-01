@@ -1,86 +1,18 @@
 //! 录制服务整条链路：假的窗口和捕获，真的变化门、写入线程、帧仓库和 IPC。
 
+mod common;
+
+use common::{draw, wait_for, Fake};
 use lapsit_core::activity::{PauseReason, Presence, RecState};
-use lapsit_core::frame::{Frame, PixelFormat, RelRect};
-use lapsit_core::protocol::{Event, Request, Response, Status};
+use lapsit_core::frame::{Frame, PixelFormat};
+use lapsit_core::protocol::{Event, Request, Response};
 use lapsit_core::store::Store;
-use lapsit_recorder::capture::{CaptureBackend, CaptureSession};
 use lapsit_recorder::config::Config;
 use lapsit_recorder::ipc::{self, Client};
-use lapsit_recorder::platform::{Platform, TargetWindow};
+use lapsit_recorder::platform::TargetWindow;
 use lapsit_recorder::service::{Service, ServiceOptions};
-use lapsit_recorder::sink::FrameSink;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
-
-#[derive(Default)]
-struct World {
-    window: Option<TargetWindow>,
-    presence: Presence,
-    sink: Option<FrameSink>,
-    captures_started: u32,
-    /// 设成 true 模拟捕获线程自己停了。
-    capture_died: bool,
-}
-
-#[derive(Clone, Default)]
-struct Fake(Arc<Mutex<World>>);
-
-impl Platform for Fake {
-    fn find_window(&self, process: &str) -> Option<TargetWindow> {
-        self.0.lock().unwrap().window.clone().filter(|w| w.process.eq_ignore_ascii_case(process))
-    }
-    fn window_title(&self, handle: u64) -> Option<String> {
-        self.0.lock().unwrap().window.as_ref().filter(|w| w.handle == handle).map(|w| w.title.clone())
-    }
-    fn presence(&self, _t: &TargetWindow, _b: &[String]) -> Presence {
-        self.0.lock().unwrap().presence
-    }
-}
-
-struct FakeSession(Fake);
-impl CaptureSession for FakeSession {
-    fn stop(self: Box<Self>) {
-        self.0 .0.lock().unwrap().sink = None;
-    }
-    fn is_alive(&self) -> bool {
-        !self.0 .0.lock().unwrap().capture_died
-    }
-}
-
-impl CaptureBackend for Fake {
-    fn start(&self, _t: &TargetWindow, _c: Option<RelRect>, _i: u64, sink: FrameSink) -> anyhow::Result<Box<dyn CaptureSession>> {
-        let mut w = self.0.lock().unwrap();
-        w.sink = Some(sink);
-        w.captures_started += 1;
-        w.capture_died = false;
-        Ok(Box::new(FakeSession(self.clone())))
-    }
-}
-
-fn wait_for(client: &mut Client, what: &str, f: impl Fn(&Status) -> bool) -> Status {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if let Response::Status(s) = client.request(&Request::Status).unwrap() {
-            if f(&s) {
-                return s;
-            }
-            assert!(Instant::now() < deadline, "等不到：{what}，现在是 {s:?}");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-fn draw(world: &Fake, canvas: &mut Frame, step: u32) {
-    for x in (step * 7) % 200..(step * 7) % 200 + 20 {
-        for y in 50..56 {
-            canvas.set_rgb(x, y + step % 100, [10, 20, 200]);
-        }
-    }
-    if let Some(s) = &world.0.lock().unwrap().sink {
-        s.put(canvas.clone(), lapsit_core::now_ms());
-    }
-}
 
 #[test]
 fn auto_start_switch_pause_stop() {
@@ -217,18 +149,27 @@ fn capture_dying_restarts_recording() {
     let mut c = Client::connect(&name).unwrap();
 
     let first = wait_for(&mut c, "自动开录", |s| s.state == RecState::Recording).session_id.unwrap();
-    // 比如系统休眠醒来后捕获线程没了
+    // 比如系统休眠醒来后捕获线程没了：重开捕获，会话不断
     world.0.lock().unwrap().capture_died = true;
-    let s = wait_for(&mut c, "重新开录", |s| s.state == RecState::Recording && s.session_id.as_deref() != Some(first.as_str()));
-    assert_eq!(world.0.lock().unwrap().captures_started, 2);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while world.0.lock().unwrap().captures_started < 2 {
+        assert!(Instant::now() < deadline, "没有重开捕获");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let mut canvas = Frame::solid(320, 240, PixelFormat::Bgra8, [255, 255, 255, 255]);
     draw(&world, &mut canvas, 1);
-    wait_for(&mut c, "新会话存帧", |s| s.frames >= 1);
+    let s = wait_for(&mut c, "重开后存帧", |s| s.frames >= 1);
+    assert_eq!(s.session_id.as_deref(), Some(first.as_str()));
+
+    // 10 秒内又断：不再硬撑，结束这次会话，稍等一会儿自动开录新会话
+    world.0.lock().unwrap().capture_died = true;
+    let s = wait_for(&mut c, "新会话", |s| s.state == RecState::Recording && s.session_id.as_deref() != Some(first.as_str()));
 
     assert_eq!(c.request(&Request::Shutdown).unwrap(), Response::Ok);
     svc_thread.join().unwrap();
     let id = s.artwork.unwrap().id;
     let sessions = store.sessions(&id).unwrap();
-    assert_eq!(sessions.len(), 2, "同一张画接成两次会话");
+    assert_eq!(sessions.len(), 2);
+    assert!(sessions[0].frames >= 1);
     assert!(sessions.iter().all(|s| s.closed));
 }
