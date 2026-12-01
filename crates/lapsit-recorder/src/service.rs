@@ -84,6 +84,8 @@ pub struct Service<P: Platform, C: CaptureBackend> {
     logged_state: RecState,
     /// 上一次因为捕获中断而重开捕获的时间，短时间内又断就不再重开。
     last_capture_restart_ms: u64,
+    /// 上一次自动开录失败的原因。同样的错误只记一次日志（比如 PS 刚启动、窗口还没准备好时会连续失败）。
+    last_auto_error: Option<String>,
 }
 
 enum Flow {
@@ -120,6 +122,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             last_checkpoint_ms: 0,
             logged_state: RecState::Idle,
             last_capture_restart_ms: 0,
+            last_auto_error: None,
         };
         (svc, ServiceHandle { requests: req_tx, events })
     }
@@ -296,8 +299,17 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
                 continue;
             }
             match self.start_with(&b, w, g, now) {
-                Ok(()) => crate::log!("自动开录：{}", b.name),
-                Err(e) => crate::log!("自动开录失败（{}）：{e}", b.name),
+                Ok(()) => {
+                    crate::log!("自动开录：{}", b.name);
+                    self.last_auto_error = None;
+                }
+                Err(e) => {
+                    let msg = format!("自动开录失败（{}）：{e}", b.name);
+                    if self.last_auto_error.as_deref() != Some(msg.as_str()) {
+                        crate::log!("{msg}，稍后再试");
+                        self.last_auto_error = Some(msg);
+                    }
+                }
             }
             return;
         }
