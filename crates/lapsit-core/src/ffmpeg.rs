@@ -33,7 +33,12 @@ impl Encoder {
     }
 
     fn args(self) -> Vec<&'static str> {
-        let mp4 = ["-movflags", "+faststart"];
+        // 标成 BT.709、有限范围（和滤镜里的转换一致）。不标的话显卡编码器会照搬 JPEG 的全范围，
+        // 有的播放器和网站会显示得发灰或偏色。
+        let mp4 = [
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-movflags",
+            "+faststart",
+        ];
         let mut a: Vec<&'static str> = match self {
             Encoder::X264 => vec!["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"],
             Encoder::Nvenc => {
@@ -132,7 +137,8 @@ pub fn filter_graph(plan: &RenderPlan, encoder: Encoder) -> String {
     };
     match encoder {
         Encoder::Gif => format!("{body},split[ga][gb];[ga]palettegen=stats_mode=diff[gp];[gb][gp]paletteuse=dither=bayer:bayer_scale=4[v]"),
-        _ => format!("{body},format=yuv420p[v]"),
+        // JPEG 是 BT.601 全范围，转成视频通用的 BT.709 有限范围
+        _ => format!("{body},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v]"),
     }
 }
 
@@ -272,7 +278,7 @@ mod tests {
     fn graph_shapes() {
         let g = filter_graph(&plan(Fill::Blur), Encoder::X264);
         assert!(g.contains("boxblur=27:2"));
-        assert!(g.ends_with("fps=30,format=yuv420p[v]"));
+        assert!(g.ends_with("fps=30,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v]"));
         let g = filter_graph(&plan(Fill::Color("#1a2B3c".into())), Encoder::X264);
         assert!(g.contains("color=0x1a2B3c"));
         let g = filter_graph(&plan(Fill::Color("oops".into())), Encoder::Gif);

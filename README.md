@@ -2,7 +2,7 @@
 
 Artikit 的延时录制模块：画画时在后台安静地录，只存画面有变化的帧，画完一键导出延时视频。
 
-- **几乎不占资源**：不录视频流，画面有变化才存一帧；没输入、切到别的软件时自动暂停，暂停时 CPU 占用为零。
+- **几乎不占资源**：不录视频流，画面有变化才存一帧；没输入、切到别的软件时自动暂停，暂停时连画面都不读，几乎不占 CPU。
 - **录制不会丢**：以作品为单位，同一张画跨天、多次打开自动接成一条时间线；追加写入，崩溃或断电后下次启动自动修好接着录。
 - **录完还能改**：录的时候按原画质存，片长、画幅、倍速、首尾停留都在导出时定，可以反复导出不同版本。
 - **给其他模块用**：Tallyit 拿活跃时长，Blinkit 按时间取帧做新旧对比，Replayit 复用导出管线。
@@ -31,6 +31,8 @@ cargo build --release
 .\target\release\lapsit.exe export <作品 id 或文件名> -o out.mp4 --target 30 --aspect 9:16
 .\target\release\lapsit.exe shutdown
 ```
+
+开着 Photoshop 时内存可能不够并行编译（rustc 报 memory allocation failed），用 `cargo build --release -j 1`。
 
 设置在 `%LOCALAPPDATA%\Artikit\Lapsit\config.json`：帧仓库位置 `store_dir`、绑定的软件和画布区域 `bindings[].crop`
 （相对窗口的 0–1 坐标，不设就录整个窗口）、空闲多久暂停、黑名单应用等。

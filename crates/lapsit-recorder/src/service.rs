@@ -13,7 +13,7 @@ use crate::platform::{Platform, TargetWindow};
 use crate::sink::{frame_channel, FrameSink, FrameSource};
 use crate::writer::{EncodeSettings, Writer};
 use crossbeam_channel::{select, tick, unbounded, Receiver, Sender};
-use lapsit_core::activity::{Activity, RecState};
+use lapsit_core::activity::{Activity, PauseReason, RecState};
 use lapsit_core::artwork::{guess_from_title, ArtworkGuess};
 use lapsit_core::gate::{ChangeGate, Kept};
 use lapsit_core::now_ms;
@@ -80,6 +80,8 @@ pub struct Service<P: Platform, C: CaptureBackend> {
     suppress: Option<(u64, String)>,
     last_auto_ms: u64,
     last_checkpoint_ms: u64,
+    /// 上一次写进日志的状态，只在变化时记一行。
+    logged_state: RecState,
 }
 
 enum Flow {
@@ -114,6 +116,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             suppress: None,
             last_auto_ms: 0,
             last_checkpoint_ms: 0,
+            logged_state: RecState::Idle,
         };
         (svc, ServiceHandle { requests: req_tx, events })
     }
@@ -156,16 +159,26 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         }
     }
 
-    fn broadcast_state(&self) {
+    /// 状态变了：暂停时让捕获线程别再读画面，记一行日志，通知订阅者。
+    fn state_changed(&mut self) {
+        let state = self.activity.state();
+        self.frames.set_wanted(self.rec.is_some() && self.activity.is_capturing());
+        if state != self.logged_state {
+            crate::log!("状态：{}", describe(state));
+            self.logged_state = state;
+        }
         self.events.send(Event::State(self.status()));
     }
 
-    fn save(&mut self, k: Kept, now: u64) {
-        let active = self.activity.active_ms(now);
+    fn save(&mut self, k: Kept) {
+        // 用抓帧那一刻算活跃时长，和帧上的时间对得上
+        let active = self.activity.active_ms_at(k.t_ms);
         if self.writer.frame(k, active) {
             if let Some(r) = self.rec.as_mut() {
                 r.frames += 1;
             }
+        } else {
+            crate::log!("写盘跟不上，丢了一帧");
         }
     }
 
@@ -181,7 +194,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             return;
         }
         if let Some(k) = self.gate.offer(frame, t) {
-            self.save(k, now_ms());
+            self.save(k);
         }
     }
 
@@ -232,16 +245,16 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         if let Some(state) = self.activity.update(now, presence) {
             if state != RecState::Recording {
                 if let Some(k) = self.gate.flush(now) {
-                    self.save(k, now);
+                    self.save(k);
                 }
                 self.writer.checkpoint(self.activity.active_ms(now), self.activity.intervals().to_vec());
             }
-            self.broadcast_state();
+            self.state_changed();
         }
 
         if self.activity.is_capturing() {
             if let Some(k) = self.gate.tick(now) {
-                self.save(k, now);
+                self.save(k);
             }
         }
         if now.saturating_sub(self.last_checkpoint_ms) >= self.opts.checkpoint_every_ms {
@@ -288,6 +301,8 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         let artwork = self.store.find_or_create_artwork(&w.process, &g.key, &g.name, now)?;
         let meta = self.writer.begin(&artwork.id, "window", now)?;
         self.frames.clear();
+        // 先打开，捕获一开始送来的那帧才不会被丢掉
+        self.frames.set_wanted(true);
         let capture = match self.capture.start(&w, b.crop, self.cfg.capture_interval_ms, self.sink.clone()) {
             Ok(c) => c,
             Err(e) => {
@@ -299,6 +314,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         self.activity.start(now);
         self.last_checkpoint_ms = now;
         self.suppress = None;
+        crate::log!("开始录制：{} / {}（会话 {}）", w.process, artwork.name, meta.id);
         self.rec = Some(Recording {
             binding: b.clone(),
             window: w,
@@ -307,14 +323,14 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             capture: Some(capture),
             frames: 0,
         });
-        self.broadcast_state();
+        self.state_changed();
         Ok(())
     }
 
     /// 同一个窗口里换了文档：结束旧作品的会话，接着录新作品，捕获不停。
     fn switch_artwork(&mut self, g: ArtworkGuess, now: u64) -> anyhow::Result<()> {
         if let Some(k) = self.gate.flush(now) {
-            self.save(k, now);
+            self.save(k);
         }
         self.close_session(now);
         let process = self.rec.as_ref().expect("在录").window.process.clone();
@@ -327,13 +343,16 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         r.frames = 0;
         self.gate.reset();
         self.activity.start(now);
-        self.broadcast_state();
+        self.state_changed();
         Ok(())
     }
 
     fn close_session(&mut self, now: u64) {
         let intervals = self.activity.stop(now);
-        let active = intervals.iter().map(|i| i.end_ms - i.start_ms).sum();
+        let active: u64 = intervals.iter().map(|i| i.end_ms - i.start_ms).sum();
+        if let Some(r) = &self.rec {
+            crate::log!("会话结束：{}，{} 帧，活跃 {} 秒，{} 段", r.artwork.name, r.frames, active / 1000, intervals.len());
+        }
         self.writer.close(now, active, intervals);
     }
 
@@ -343,20 +362,20 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         }
         if self.activity.is_capturing() {
             if let Some(k) = self.gate.flush(now) {
-                self.save(k, now);
+                self.save(k);
             }
         }
-        let mut rec = self.rec.take().expect("在录");
-        if let Some(c) = rec.capture.take() {
+        if let Some(c) = self.rec.as_mut().and_then(|r| r.capture.take()) {
             c.stop();
         }
         self.close_session(now);
+        let rec = self.rec.take().expect("在录");
         self.frames.clear();
         if manual {
             self.suppress = Some((rec.window.handle, rec.artwork.key.clone()));
         }
         let _ = rec.binding;
-        self.broadcast_state();
+        self.state_changed();
     }
 
     fn handle(&mut self, req: Request) -> (Response, Flow) {
@@ -375,11 +394,11 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
                 let pause = matches!(req, Request::Pause);
                 if pause {
                     if let Some(k) = self.gate.flush(now) {
-                        self.save(k, now);
+                        self.save(k);
                     }
                 }
                 if self.activity.set_manual_pause(pause, now).is_some() {
-                    self.broadcast_state();
+                    self.state_changed();
                 }
                 Response::Status(self.status())
             }
@@ -416,5 +435,16 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             }
         };
         (resp, Flow::Continue)
+    }
+}
+
+fn describe(state: RecState) -> &'static str {
+    match state {
+        RecState::Idle => "没在录",
+        RecState::Recording => "录制中",
+        RecState::Paused(PauseReason::Manual) => "暂停（手动）",
+        RecState::Paused(PauseReason::BlockedApp) => "暂停（黑名单应用在前台）",
+        RecState::Paused(PauseReason::Unfocused) => "暂停（绘画软件不在前台）",
+        RecState::Paused(PauseReason::NoInput) => "暂停（一段时间没有输入）",
     }
 }

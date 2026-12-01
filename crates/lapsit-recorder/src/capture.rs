@@ -59,6 +59,10 @@ mod win {
         }
 
         fn on_frame_arrived(&mut self, frame: &mut WgcFrame, _c: InternalCaptureControl) -> Result<(), Self::Error> {
+            // 暂停中：不从显卡读回，几乎不花 CPU
+            if !self.flags.sink.wanted() {
+                return Ok(());
+            }
             if self.flags.self_throttle && self.last_read.is_some_and(|t| t.elapsed() < self.flags.interval) {
                 return Ok(());
             }

@@ -135,8 +135,11 @@ fn auto_start_switch_pause_stop() {
     // 5. 切到别的软件：自动暂停；切回来恢复
     world.0.lock().unwrap().presence.target_foreground = false;
     wait_for(&mut c, "失焦暂停", |s| s.state == RecState::Paused(PauseReason::Unfocused));
+    // 暂停时捕获那边不用再读画面
+    assert!(!world.0.lock().unwrap().sink.as_ref().unwrap().wanted());
     world.0.lock().unwrap().presence.target_foreground = true;
     wait_for(&mut c, "恢复", |s| s.state == RecState::Recording);
+    assert!(world.0.lock().unwrap().sink.as_ref().unwrap().wanted());
 
     // 6. 手动停：不会马上又自动开录
     assert!(matches!(c.request(&Request::Stop).unwrap(), Response::Status(s) if s.state == RecState::Idle));

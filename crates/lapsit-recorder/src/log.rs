@@ -12,7 +12,11 @@ pub fn init(path: &Path) {
     if std::fs::metadata(path).map(|m| m.len() > 1 << 20).unwrap_or(false) {
         let _ = std::fs::remove_file(path);
     }
-    if let Ok(f) = OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+        // 新文件先写 BOM，Windows PowerShell 5.1 的 Get-Content 才不会读成乱码
+        if f.metadata().map(|m| m.len() == 0).unwrap_or(false) {
+            let _ = f.write_all("\u{feff}".as_bytes());
+        }
         let _ = LOG.set(Mutex::new(f));
     }
 }
