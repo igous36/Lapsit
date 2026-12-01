@@ -240,11 +240,11 @@ fn to_frame(h: &FrameHeader, data: &[u8]) -> anyhow::Result<Frame> {
     anyhow::ensure!(data.len() == n * c as usize, "数据 {} 字节，应为 {}", data.len(), n * c as usize);
     let mut rgba = Vec::with_capacity(n * 4);
     if c == 3 {
-        for p in data.chunks_exact(3) {
+        for p in data.as_chunks::<3>().0 {
             rgba.extend_from_slice(&[p[0], p[1], p[2], 255]);
         }
     } else {
-        for p in data.chunks_exact(4) {
+        for p in data.as_chunks::<4>().0 {
             let a = p[3] as u32;
             let over_white = |v: u8| ((v as u32 * a + 255 * (255 - a) + 127) / 255) as u8;
             rgba.extend_from_slice(&[over_white(p[0]), over_white(p[1]), over_white(p[2]), 255]);
