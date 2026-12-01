@@ -36,6 +36,13 @@ fn main() {
 fn run(data_dir: PathBuf, socket: &str) -> anyhow::Result<()> {
     std::fs::create_dir_all(&data_dir)?;
     log::init(&data_dir.join("recorder.log"));
+    // 哪个线程崩了都记进日志：发布版没有控制台，不记就什么都看不到
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current().name().unwrap_or("?").to_string();
+        lapsit_recorder::log!("线程 {thread} 崩溃：{info}");
+        default_hook(info);
+    }));
     let cfg = Config::load_or_init(&data_dir.join("config.json"))?;
     let store_dir = cfg.store_dir(&data_dir);
     let (store, report) = Store::open(&store_dir)?;

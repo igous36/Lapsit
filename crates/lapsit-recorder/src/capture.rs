@@ -15,6 +15,10 @@ pub trait CaptureBackend: Send {
 
 pub trait CaptureSession: Send {
     fn stop(self: Box<Self>);
+    /// 捕获线程还在跑。系统休眠醒来、显卡驱动重置等情况下它可能自己停掉。
+    fn is_alive(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(windows)]
@@ -93,6 +97,10 @@ mod win {
     impl CaptureSession for Session {
         fn stop(self: Box<Self>) {
             let _ = self.0.stop();
+        }
+
+        fn is_alive(&self) -> bool {
+            !self.0.is_finished()
         }
     }
 

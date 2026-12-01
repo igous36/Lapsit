@@ -239,6 +239,15 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             Some(_) => {}
         }
 
+        // 捕获自己停了（系统休眠醒来、显卡驱动重置之类）：结束这次会话，自动开录会再接上
+        if self.rec.as_ref().and_then(|r| r.capture.as_ref()).is_some_and(|c| !c.is_alive()) {
+            crate::log!("捕获中断了，结束这次会话，稍后自动重新开始");
+            self.stop_recording(now, false);
+            // 多等一会儿再自动开录，万一捕获一开就断，不会每 2 秒开一个空会话
+            self.last_auto_ms = now + 4 * self.opts.auto_start_every_ms;
+            return;
+        }
+
         // 自动暂停
         let window = self.rec.as_ref().expect("在录").window.clone();
         let presence = self.platform.presence(&window, &self.cfg.blocked_apps);
