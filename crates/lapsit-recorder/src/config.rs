@@ -5,6 +5,7 @@
 
 use lapsit_core::activity::ActivityConfig;
 use lapsit_core::frame::RelRect;
+use crate::plugin::PluginConfig;
 use lapsit_core::gate::GateConfig;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -41,6 +42,8 @@ pub struct Config {
     pub max_edge: u32,
     /// 窗口捕获时，两次读画面之间至少隔多久，毫秒。
     pub capture_interval_ms: u64,
+    /// Photoshop 插件：直接从 PS 读画布。
+    pub plugin: PluginConfig,
 }
 
 impl Default for Config {
@@ -60,6 +63,7 @@ impl Default for Config {
             jpeg_quality: 90,
             max_edge: 3840,
             capture_interval_ms: 250,
+            plugin: PluginConfig::default(),
         }
     }
 }

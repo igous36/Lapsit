@@ -82,6 +82,8 @@ pub struct Service<P: Platform, C: CaptureBackend> {
     last_checkpoint_ms: u64,
     /// 上一次写进日志的状态，只在变化时记一行。
     logged_state: RecState,
+    /// 上一次因为捕获中断而重开捕获的时间，短时间内又断就不再重开。
+    last_capture_restart_ms: u64,
 }
 
 enum Flow {
@@ -117,6 +119,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             last_auto_ms: 0,
             last_checkpoint_ms: 0,
             logged_state: RecState::Idle,
+            last_capture_restart_ms: 0,
         };
         (svc, ServiceHandle { requests: req_tx, events })
     }
@@ -239,13 +242,25 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             Some(_) => {}
         }
 
-        // 捕获自己停了（系统休眠醒来、显卡驱动重置之类）：结束这次会话，自动开录会再接上
-        if self.rec.as_ref().and_then(|r| r.capture.as_ref()).is_some_and(|c| !c.is_alive()) {
-            crate::log!("捕获中断了，结束这次会话，稍后自动重新开始");
-            self.stop_recording(now, false);
-            // 多等一会儿再自动开录，万一捕获一开就断，不会每 2 秒开一个空会话
-            self.last_auto_ms = now + 4 * self.opts.auto_start_every_ms;
-            return;
+        // 捕获自己停了（系统休眠醒来、显卡驱动重置、PS 插件断开），或者有更好的来源了（插件连上）：
+        // 在同一次会话里换一个捕获接着录
+        let (dead, superseded) = match self.rec.as_ref().and_then(|r| r.capture.as_ref()) {
+            Some(c) => (!c.is_alive(), c.superseded()),
+            None => (false, false),
+        };
+        if dead || superseded {
+            let again = dead && now.saturating_sub(self.last_capture_restart_ms) < 10_000;
+            if dead {
+                self.last_capture_restart_ms = now;
+            }
+            let result = if again { Err(anyhow::anyhow!("10 秒内又断了")) } else { self.restart_capture() };
+            if let Err(e) = result {
+                crate::log!("捕获中断，结束这次会话，稍后自动重新开始：{e}");
+                self.stop_recording(now, false);
+                // 多等一会儿再自动开录，万一捕获一开就断，不会每 2 秒开一个空会话
+                self.last_auto_ms = now + 4 * self.opts.auto_start_every_ms;
+                return;
+            }
         }
 
         // 自动暂停
@@ -308,22 +323,22 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
 
     fn start_with(&mut self, b: &Binding, w: TargetWindow, g: ArtworkGuess, now: u64) -> anyhow::Result<()> {
         let artwork = self.store.find_or_create_artwork(&w.process, &g.key, &g.name, now)?;
-        let meta = self.writer.begin(&artwork.id, "window", now)?;
         self.frames.clear();
         // 先打开，捕获一开始送来的那帧才不会被丢掉
         self.frames.set_wanted(true);
-        let capture = match self.capture.start(&w, b.crop, self.cfg.capture_interval_ms, self.sink.clone()) {
-            Ok(c) => c,
+        let capture = self.capture.start(&w, b.crop, self.cfg.capture_interval_ms, self.sink.clone())?;
+        let meta = match self.writer.begin(&artwork.id, capture.kind(), now) {
+            Ok(m) => m,
             Err(e) => {
-                self.writer.close(now, 0, vec![]);
-                return Err(e);
+                capture.stop();
+                return Err(e.into());
             }
         };
         self.gate.reset();
         self.activity.start(now);
         self.last_checkpoint_ms = now;
         self.suppress = None;
-        crate::log!("开始录制：{} / {}（会话 {}）", w.process, artwork.name, meta.id);
+        crate::log!("开始录制：{} / {}（会话 {}，来源 {}）", w.process, artwork.name, meta.id, capture.kind());
         self.rec = Some(Recording {
             binding: b.clone(),
             window: w,
@@ -333,6 +348,21 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             frames: 0,
         });
         self.state_changed();
+        Ok(())
+    }
+
+    /// 停掉当前捕获，重新开一个（可能换了来源），会话不变。
+    fn restart_capture(&mut self) -> anyhow::Result<()> {
+        let r = self.rec.as_mut().expect("在录");
+        if let Some(c) = r.capture.take() {
+            c.stop();
+        }
+        let (window, crop) = (r.window.clone(), r.binding.crop);
+        self.frames.clear();
+        self.frames.set_wanted(self.activity.is_capturing());
+        let c = self.capture.start(&window, crop, self.cfg.capture_interval_ms, self.sink.clone())?;
+        crate::log!("画面来源换成 {}", c.kind());
+        self.rec.as_mut().expect("在录").capture = Some(c);
         Ok(())
     }
 

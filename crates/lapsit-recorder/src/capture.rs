@@ -19,6 +19,14 @@ pub trait CaptureSession: Send {
     fn is_alive(&self) -> bool {
         true
     }
+    /// 有更好的来源可用了（比如 PS 插件连上了），服务会换掉这个捕获，会话不断。
+    fn superseded(&self) -> bool {
+        false
+    }
+    /// 记在会话里的来源名。
+    fn kind(&self) -> &'static str {
+        "window"
+    }
 }
 
 #[cfg(windows)]
