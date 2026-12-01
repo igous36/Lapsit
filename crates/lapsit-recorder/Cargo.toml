@@ -13,5 +13,9 @@ crossbeam-channel.workspace = true
 interprocess.workspace = true
 dirs.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows-capture.workspace = true
+windows.workspace = true

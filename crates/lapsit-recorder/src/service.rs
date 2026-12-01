@@ -1,0 +1,420 @@
+//! 录制服务主循环。
+//!
+//! 一个线程跑这个循环，等三样东西：捕获线程送来的新画面、客户端的请求、定时心跳。
+//! 编码和写盘交给写入线程，这里只做轻活：变化门比对、状态判断。
+//!
+//! 心跳里做：检查窗口还在不在、标题变没变（换了文档就换作品）、输入和前台情况（自动暂停）、
+//! 把变化门里待收的帧收下；没在录的时候，每隔一会儿找一次已绑定软件的窗口，找到就自动开录。
+
+use crate::broadcast::Broadcaster;
+use crate::capture::{CaptureBackend, CaptureSession};
+use crate::config::{Binding, Config};
+use crate::platform::{Platform, TargetWindow};
+use crate::sink::{frame_channel, FrameSink, FrameSource};
+use crate::writer::{EncodeSettings, Writer};
+use crossbeam_channel::{select, tick, unbounded, Receiver, Sender};
+use lapsit_core::activity::{Activity, RecState};
+use lapsit_core::artwork::{guess_from_title, ArtworkGuess};
+use lapsit_core::gate::{ChangeGate, Kept};
+use lapsit_core::now_ms;
+use lapsit_core::protocol::{ArtworkRef, Event, Request, Response, Status};
+use lapsit_core::store::{ArtworkMeta, Store};
+use std::sync::Arc;
+use std::time::Duration;
+
+#[derive(Clone, Debug)]
+pub struct ServiceOptions {
+    pub tick_ms: u64,
+    pub auto_start_every_ms: u64,
+    pub checkpoint_every_ms: u64,
+}
+
+impl Default for ServiceOptions {
+    fn default() -> Self {
+        Self { tick_ms: 500, auto_start_every_ms: 2000, checkpoint_every_ms: 60_000 }
+    }
+}
+
+/// 给 IPC 层和测试用的句柄。
+#[derive(Clone)]
+pub struct ServiceHandle {
+    pub requests: Sender<(Request, Sender<Response>)>,
+    pub events: Broadcaster,
+}
+
+impl ServiceHandle {
+    /// 发请求并等回复。
+    pub fn call(&self, req: Request) -> Response {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        if self.requests.send((req, tx)).is_err() {
+            return Response::Error { message: "录制服务已退出".into() };
+        }
+        rx.recv().unwrap_or(Response::Error { message: "录制服务已退出".into() })
+    }
+}
+
+struct Recording {
+    binding: Binding,
+    window: TargetWindow,
+    artwork: ArtworkMeta,
+    session_id: String,
+    capture: Option<Box<dyn CaptureSession>>,
+    frames: u64,
+}
+
+pub struct Service<P: Platform, C: CaptureBackend> {
+    cfg: Config,
+    opts: ServiceOptions,
+    store: Arc<Store>,
+    platform: P,
+    capture: C,
+    gate: ChangeGate,
+    activity: Activity,
+    writer: Writer,
+    events: Broadcaster,
+    sink: FrameSink,
+    frames: FrameSource,
+    requests: Receiver<(Request, Sender<Response>)>,
+    rec: Option<Recording>,
+    /// 用户手动停掉的窗口和作品，不要马上又自动开录。
+    suppress: Option<(u64, String)>,
+    last_auto_ms: u64,
+    last_checkpoint_ms: u64,
+}
+
+enum Flow {
+    Continue,
+    Exit,
+}
+
+impl<P: Platform, C: CaptureBackend> Service<P, C> {
+    pub fn new(cfg: Config, opts: ServiceOptions, store: Arc<Store>, platform: P, capture: C) -> (Self, ServiceHandle) {
+        let events = Broadcaster::default();
+        let writer = Writer::spawn(
+            store.clone(),
+            EncodeSettings { jpeg_quality: cfg.jpeg_quality, max_edge: cfg.max_edge },
+            events.clone(),
+        );
+        let (sink, frames) = frame_channel();
+        let (req_tx, req_rx) = unbounded();
+        let svc = Service {
+            gate: ChangeGate::new(cfg.gate.clone()),
+            activity: Activity::new(cfg.activity.clone()),
+            cfg,
+            opts,
+            store,
+            platform,
+            capture,
+            writer,
+            events: events.clone(),
+            sink,
+            frames,
+            requests: req_rx,
+            rec: None,
+            suppress: None,
+            last_auto_ms: 0,
+            last_checkpoint_ms: 0,
+        };
+        (svc, ServiceHandle { requests: req_tx, events })
+    }
+
+    /// 跑到收到 shutdown 或所有句柄都没了为止。退出前正常结束会话。
+    pub fn run(mut self) {
+        let ticker = tick(Duration::from_millis(self.opts.tick_ms.max(10)));
+        let notify = self.frames.notify.clone();
+        loop {
+            select! {
+                recv(notify) -> _ => self.on_frames(),
+                recv(self.requests) -> msg => match msg {
+                    Ok((req, reply)) => {
+                        let (resp, flow) = self.handle(req);
+                        let _ = reply.send(resp);
+                        if let Flow::Exit = flow { break; }
+                    }
+                    Err(_) => break,
+                },
+                recv(ticker) -> _ => self.on_tick(now_ms()),
+            }
+        }
+        self.stop_recording(now_ms(), false);
+        // 写入线程里排队的会话结束事件先发出去，再断开订阅
+        drop(self.writer);
+        self.events.close_all();
+    }
+
+    pub fn status(&self) -> Status {
+        let now = now_ms();
+        Status {
+            state: self.activity.state(),
+            app: self.rec.as_ref().map(|r| r.window.process.clone()),
+            artwork: self.rec.as_ref().map(|r| ArtworkRef { id: r.artwork.id.clone(), name: r.artwork.name.clone() }),
+            session_id: self.rec.as_ref().map(|r| r.session_id.clone()),
+            frames: self.rec.as_ref().map(|r| r.frames).unwrap_or(0),
+            active_ms: if self.rec.is_some() { self.activity.active_ms(now) } else { 0 },
+            store_dir: self.store.root().to_string_lossy().into_owned(),
+            version: env!("CARGO_PKG_VERSION").into(),
+        }
+    }
+
+    fn broadcast_state(&self) {
+        self.events.send(Event::State(self.status()));
+    }
+
+    fn save(&mut self, k: Kept, now: u64) {
+        let active = self.activity.active_ms(now);
+        if self.writer.frame(k, active) {
+            if let Some(r) = self.rec.as_mut() {
+                r.frames += 1;
+            }
+        }
+    }
+
+    fn on_frames(&mut self) {
+        let (frame, closed) = self.frames.take();
+        if closed {
+            crate::log!("被录的窗口关掉了");
+            self.stop_recording(now_ms(), false);
+            return;
+        }
+        let Some((frame, t)) = frame else { return };
+        if self.rec.is_none() || !self.activity.is_capturing() {
+            return;
+        }
+        if let Some(k) = self.gate.offer(frame, t) {
+            self.save(k, now_ms());
+        }
+    }
+
+    fn on_tick(&mut self, now: u64) {
+        if self.rec.is_none() {
+            if now.saturating_sub(self.last_auto_ms) >= self.opts.auto_start_every_ms {
+                self.last_auto_ms = now;
+                self.try_auto_start(now);
+            }
+            return;
+        }
+
+        // 窗口还在吗，标题变没变
+        let (handle, process, old_title) = {
+            let r = self.rec.as_ref().expect("在录");
+            (r.window.handle, r.window.process.clone(), r.window.title.clone())
+        };
+        match self.platform.window_title(handle) {
+            None => {
+                crate::log!("窗口没了，结束录制");
+                self.stop_recording(now, false);
+                return;
+            }
+            Some(title) if title != old_title => {
+                self.rec.as_mut().expect("在录").window.title = title.clone();
+                match guess_from_title(&process, &title) {
+                    None => {
+                        crate::log!("认不出当前文档（{title}），结束录制");
+                        self.stop_recording(now, false);
+                        return;
+                    }
+                    Some(g) if g.key != self.rec.as_ref().expect("在录").artwork.key => {
+                        if let Err(e) = self.switch_artwork(g, now) {
+                            crate::log!("换作品失败：{e}");
+                            self.stop_recording(now, false);
+                            return;
+                        }
+                    }
+                    Some(_) => {}
+                }
+            }
+            Some(_) => {}
+        }
+
+        // 自动暂停
+        let window = self.rec.as_ref().expect("在录").window.clone();
+        let presence = self.platform.presence(&window, &self.cfg.blocked_apps);
+        if let Some(state) = self.activity.update(now, presence) {
+            if state != RecState::Recording {
+                if let Some(k) = self.gate.flush(now) {
+                    self.save(k, now);
+                }
+                self.writer.checkpoint(self.activity.active_ms(now), self.activity.intervals().to_vec());
+            }
+            self.broadcast_state();
+        }
+
+        if self.activity.is_capturing() {
+            if let Some(k) = self.gate.tick(now) {
+                self.save(k, now);
+            }
+        }
+        if now.saturating_sub(self.last_checkpoint_ms) >= self.opts.checkpoint_every_ms {
+            self.last_checkpoint_ms = now;
+            self.writer.checkpoint(self.activity.active_ms(now), self.activity.intervals().to_vec());
+        }
+    }
+
+    fn try_auto_start(&mut self, now: u64) {
+        let bindings: Vec<Binding> = self.cfg.bindings.iter().filter(|b| b.auto_start).cloned().collect();
+        for b in bindings {
+            let Some(w) = self.platform.find_window(&b.process) else { continue };
+            let Some(g) = guess_from_title(&w.process, &w.title) else { continue };
+            if self.suppress.as_ref() == Some(&(w.handle, g.key.clone())) {
+                continue;
+            }
+            match self.start_with(&b, w, g, now) {
+                Ok(()) => crate::log!("自动开录：{}", b.name),
+                Err(e) => crate::log!("自动开录失败（{}）：{e}", b.name),
+            }
+            return;
+        }
+    }
+
+    fn start(&mut self, binding: Option<String>, now: u64) -> anyhow::Result<()> {
+        if self.rec.is_some() {
+            anyhow::bail!("已经在录了");
+        }
+        let candidates: Vec<Binding> = match &binding {
+            Some(name) => vec![self.cfg.binding(name).cloned().ok_or_else(|| anyhow::anyhow!("没有叫 {name} 的绑定"))?],
+            None => self.cfg.bindings.clone(),
+        };
+        for b in candidates {
+            if let Some(w) = self.platform.find_window(&b.process) {
+                let g = guess_from_title(&w.process, &w.title)
+                    .ok_or_else(|| anyhow::anyhow!("{} 里认不出当前文档，先打开或保存一个文件", b.name))?;
+                return self.start_with(&b, w, g, now);
+            }
+        }
+        anyhow::bail!("没找到已绑定软件的窗口")
+    }
+
+    fn start_with(&mut self, b: &Binding, w: TargetWindow, g: ArtworkGuess, now: u64) -> anyhow::Result<()> {
+        let artwork = self.store.find_or_create_artwork(&w.process, &g.key, &g.name, now)?;
+        let meta = self.writer.begin(&artwork.id, "window", now)?;
+        self.frames.clear();
+        let capture = match self.capture.start(&w, b.crop, self.cfg.capture_interval_ms, self.sink.clone()) {
+            Ok(c) => c,
+            Err(e) => {
+                self.writer.close(now, 0, vec![]);
+                return Err(e);
+            }
+        };
+        self.gate.reset();
+        self.activity.start(now);
+        self.last_checkpoint_ms = now;
+        self.suppress = None;
+        self.rec = Some(Recording {
+            binding: b.clone(),
+            window: w,
+            artwork,
+            session_id: meta.id,
+            capture: Some(capture),
+            frames: 0,
+        });
+        self.broadcast_state();
+        Ok(())
+    }
+
+    /// 同一个窗口里换了文档：结束旧作品的会话，接着录新作品，捕获不停。
+    fn switch_artwork(&mut self, g: ArtworkGuess, now: u64) -> anyhow::Result<()> {
+        if let Some(k) = self.gate.flush(now) {
+            self.save(k, now);
+        }
+        self.close_session(now);
+        let process = self.rec.as_ref().expect("在录").window.process.clone();
+        let artwork = self.store.find_or_create_artwork(&process, &g.key, &g.name, now)?;
+        let meta = self.writer.begin(&artwork.id, "window", now)?;
+        crate::log!("换到作品 {}", artwork.name);
+        let r = self.rec.as_mut().expect("在录");
+        r.artwork = artwork;
+        r.session_id = meta.id;
+        r.frames = 0;
+        self.gate.reset();
+        self.activity.start(now);
+        self.broadcast_state();
+        Ok(())
+    }
+
+    fn close_session(&mut self, now: u64) {
+        let intervals = self.activity.stop(now);
+        let active = intervals.iter().map(|i| i.end_ms - i.start_ms).sum();
+        self.writer.close(now, active, intervals);
+    }
+
+    fn stop_recording(&mut self, now: u64, manual: bool) {
+        if self.rec.is_none() {
+            return;
+        }
+        if self.activity.is_capturing() {
+            if let Some(k) = self.gate.flush(now) {
+                self.save(k, now);
+            }
+        }
+        let mut rec = self.rec.take().expect("在录");
+        if let Some(c) = rec.capture.take() {
+            c.stop();
+        }
+        self.close_session(now);
+        self.frames.clear();
+        if manual {
+            self.suppress = Some((rec.window.handle, rec.artwork.key.clone()));
+        }
+        let _ = rec.binding;
+        self.broadcast_state();
+    }
+
+    fn handle(&mut self, req: Request) -> (Response, Flow) {
+        let now = now_ms();
+        let resp = match req {
+            Request::Status => Response::Status(self.status()),
+            Request::Start { binding } => match self.start(binding, now) {
+                Ok(()) => Response::Status(self.status()),
+                Err(e) => Response::Error { message: e.to_string() },
+            },
+            Request::Stop => {
+                self.stop_recording(now, true);
+                Response::Status(self.status())
+            }
+            Request::Pause | Request::Resume => {
+                let pause = matches!(req, Request::Pause);
+                if pause {
+                    if let Some(k) = self.gate.flush(now) {
+                        self.save(k, now);
+                    }
+                }
+                if self.activity.set_manual_pause(pause, now).is_some() {
+                    self.broadcast_state();
+                }
+                Response::Status(self.status())
+            }
+            Request::DropRecent { minutes } => {
+                if self.rec.is_none() {
+                    Response::Error { message: "没在录".into() }
+                } else {
+                    let cutoff = now.saturating_sub(minutes as u64 * 60_000);
+                    match self.writer.drop_since(cutoff) {
+                        Ok(n) => {
+                            if let Some(r) = self.rec.as_mut() {
+                                r.frames = r.frames.saturating_sub(n as u64);
+                            }
+                            self.gate.reset();
+                            crate::log!("删掉了最近 {minutes} 分钟的 {n} 帧");
+                            Response::Status(self.status())
+                        }
+                        Err(e) => Response::Error { message: e.to_string() },
+                    }
+                }
+            }
+            Request::FrameAt { artwork_id, t_ms } => match self.store.frame_at(&artwork_id, t_ms) {
+                Ok(f) => Response::Frame {
+                    path: f.as_ref().map(|f| f.path.to_string_lossy().into_owned()),
+                    thumb_path: f.as_ref().map(|f| f.thumb_path.to_string_lossy().into_owned()),
+                    t_ms: f.as_ref().map(|f| f.t_ms),
+                },
+                Err(e) => Response::Error { message: e.to_string() },
+            },
+            Request::Subscribe => Response::Error { message: "订阅要走 IPC 连接".into() },
+            Request::Shutdown => {
+                self.stop_recording(now, false);
+                return (Response::Ok, Flow::Exit);
+            }
+        };
+        (resp, Flow::Continue)
+    }
+}
