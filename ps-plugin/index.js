@@ -2,7 +2,7 @@
 
 const { app, core, action, imaging } = require("photoshop");
 const uxp = require("uxp");
-const { createLapsit } = require("./lapsit.js");
+const { createLapsit, pyramidSize } = require("./lapsit.js");
 
 const PLUGIN_VERSION = "0.1.0";
 const SERVICE_URL = "ws://127.0.0.1:47810";
@@ -24,16 +24,14 @@ function activeDoc() {
   return { id: d.id, title: d.title, width: d.width, height: d.height, historyId };
 }
 
-// 取整张画布的合成图（不含界面），长边缩到 maxEdge，转成 sRGB 8 位
+// 取整张画布的合成图（不含界面），长边不超过 maxEdge，转成 sRGB 8 位
 async function grabPixels(doc, maxEdge) {
   let out = null;
   await core.executeAsModal(
     async () => {
       const opts = { documentID: doc.id, componentSize: 8, colorSpace: "RGB", colorProfile: "sRGB IEC61966-2.1" };
-      const scale = Math.min(1, maxEdge / Math.max(doc.width, doc.height));
-      if (scale < 1) {
-        opts.targetSize = { width: Math.max(1, Math.round(doc.width * scale)), height: Math.max(1, Math.round(doc.height * scale)) };
-      }
+      const size = pyramidSize(doc.width, doc.height, maxEdge);
+      if (size) opts.targetSize = size;
       const res = await imaging.getPixels(opts);
       const img = res.imageData;
       try {

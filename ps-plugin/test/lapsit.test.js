@@ -1,7 +1,7 @@
 // lapsit.js 的逻辑测试：假的 WebSocket、假的时钟、假的 Photoshop。运行：node --test ps-plugin/test
 const test = require("node:test");
 const assert = require("node:assert");
-const { createLapsit } = require("../lapsit.js");
+const { createLapsit, pyramidSize } = require("../lapsit.js");
 
 function harness() {
   const clock = { t: 1000, timers: [] };
@@ -164,4 +164,14 @@ test("断开后自动重连", async () => {
   assert.strictEqual(h.sockets.length, 2);
   h.sockets[1].open();
   assert.strictEqual(l.status().connected, true);
+});
+
+test("读画布时取整层缩略图，不让 PS 缩到任意尺寸", () => {
+  assert.strictEqual(pyramidSize(2000, 1500, 3072), null);
+  assert.strictEqual(pyramidSize(3072, 100, 3072), null);
+  assert.deepStrictEqual(pyramidSize(6000, 4000, 3072), { width: 3000, height: 2000 });
+  assert.deepStrictEqual(pyramidSize(6001, 4001, 3072), { width: 3001, height: 2001 });
+  assert.deepStrictEqual(pyramidSize(4000, 12001, 3072), { width: 1000, height: 3001 });
+  assert.deepStrictEqual(pyramidSize(20000, 20000, 2560), { width: 2500, height: 2500 });
+  assert.strictEqual(pyramidSize(6000, 4000, 0), null);
 });

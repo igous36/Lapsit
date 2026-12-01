@@ -29,7 +29,7 @@ fn auto_start_switch_pause_stop() {
         w.window = Some(TargetWindow { handle: 7, process: "Photoshop.exe".into(), title: "sky.psd @ 50% (RGB/8) *".into() });
         w.presence = Presence { input_idle_ms: 0, target_foreground: true, blocked_foreground: false };
     }
-    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100 };
+    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 500 };
     let (svc, handle) = Service::new(cfg, opts, store.clone(), world.clone(), world.clone());
     let name = format!("lapsit-test-{}.sock", std::process::id());
     ipc::serve(&name, handle).unwrap();
@@ -62,13 +62,30 @@ fn auto_start_switch_pause_stop() {
     }
     assert_eq!(wait_for(&mut c, "状态", |_| true).frames, before);
 
-    // 4. 在 PS 里换了文档：自动换作品，捕获不重开
+    // 4. 在 PS 里换了文档：标题稳定一会儿后自动换作品，捕获不重开。
+    //    标题刚变时画的那笔先压着，换好后存进新作品
     world.0.lock().unwrap().window.as_mut().unwrap().title = "moon.psd @ 25% (Layer 1, RGB/8)".into();
-    let s = wait_for(&mut c, "换作品", |s| s.artwork.as_ref().is_some_and(|a| a.name == "moon.psd"));
-    assert_eq!(s.frames, 0);
-    assert_eq!(world.0.lock().unwrap().captures_started, 1);
+    std::thread::sleep(Duration::from_millis(60));
     draw(&world, &mut canvas, 20);
-    wait_for(&mut c, "新作品的第一帧", |s| s.frames >= 1);
+    assert_eq!(wait_for(&mut c, "状态", |_| true).artwork.unwrap().name, "sky.psd", "标题还没稳定");
+    let s = wait_for(&mut c, "换作品", |s| s.artwork.as_ref().is_some_and(|a| a.name == "moon.psd"));
+    assert_eq!(world.0.lock().unwrap().captures_started, 1);
+    let s = wait_for(&mut c, "压着的那帧进了新作品", |x| x.frames >= 1 && x.session_id == s.session_id);
+    let moon_session = s.session_id.clone();
+
+    // 只是缩放比例、图层名变了：同一个作品，不用等
+    world.0.lock().unwrap().window.as_mut().unwrap().title = "moon.psd @ 50% (Layer 2, RGB/8)".into();
+    std::thread::sleep(Duration::from_millis(60));
+    draw(&world, &mut canvas, 21);
+    wait_for(&mut c, "同一文档照常存帧", |x| x.frames >= 2);
+
+    // 标题闪成应用名又回来：不切断
+    world.0.lock().unwrap().window.as_mut().unwrap().title = "Adobe Photoshop 2027".into();
+    std::thread::sleep(Duration::from_millis(60));
+    world.0.lock().unwrap().window.as_mut().unwrap().title = "moon.psd @ 50% (Layer 2, RGB/8)".into();
+    std::thread::sleep(Duration::from_millis(400));
+    let s = wait_for(&mut c, "状态", |_| true);
+    assert_eq!((s.state, s.session_id.as_deref()), (RecState::Recording, moon_session.as_deref()));
 
     // 5. 切到别的软件：自动暂停；切回来恢复
     world.0.lock().unwrap().presence.target_foreground = false;
@@ -78,6 +95,13 @@ fn auto_start_switch_pause_stop() {
     world.0.lock().unwrap().presence.target_foreground = true;
     wait_for(&mut c, "恢复", |s| s.state == RecState::Recording);
     assert!(world.0.lock().unwrap().sink.as_ref().unwrap().wanted());
+
+    // 5b. 一直认不出当前文档（比如文档全关了）：稳定后才结束；文档回来又自动开录
+    world.0.lock().unwrap().window.as_mut().unwrap().title = "Adobe Photoshop 2027".into();
+    wait_for(&mut c, "认不出文档后结束", |s| s.state == RecState::Idle);
+    world.0.lock().unwrap().window.as_mut().unwrap().title = "moon.psd @ 50% (Layer 2, RGB/8)".into();
+    let s = wait_for(&mut c, "文档回来后自动开录", |s| s.state == RecState::Recording);
+    assert_ne!(s.session_id, moon_session);
 
     // 6. 手动停：不会马上又自动开录
     assert!(matches!(c.request(&Request::Stop).unwrap(), Response::Status(s) if s.state == RecState::Idle));
@@ -102,9 +126,11 @@ fn auto_start_switch_pause_stop() {
     assert_eq!(c.request(&Request::Shutdown).unwrap(), Response::Ok);
     svc_thread.join().unwrap();
 
-    // 仓库里：两张作品，sky 有两次会话，全部正常结束
+    // 仓库里：两张作品，sky 有两次会话，moon 也是两次，全部正常结束
     let arts = store.artworks().unwrap();
     assert_eq!(arts.len(), 2);
+    let moon = arts.iter().find(|a| a.name == "moon.psd").unwrap();
+    assert_eq!(store.sessions(&moon.id).unwrap().len(), 2);
     let sessions = store.sessions(&sky_id).unwrap();
     assert_eq!(sessions.len(), 2);
     assert!(sessions.iter().all(|s| s.closed && !s.recovered));
@@ -125,7 +151,7 @@ fn auto_start_switch_pause_stop() {
         }
     }
     assert!(got_saved && paused);
-    assert_eq!(closed, 3);
+    assert_eq!(closed, 4);
 }
 
 #[test]
@@ -141,7 +167,7 @@ fn capture_dying_restarts_recording() {
         w.window = Some(TargetWindow { handle: 9, process: "Photoshop.exe".into(), title: "sea.psd @ 50% (RGB/8)".into() });
         w.presence = Presence { input_idle_ms: 0, target_foreground: true, blocked_foreground: false };
     }
-    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100 };
+    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 300 };
     let (svc, handle) = Service::new(cfg, opts, store.clone(), world.clone(), world.clone());
     let name = format!("lapsit-test-death-{}.sock", std::process::id());
     ipc::serve(&name, handle).unwrap();

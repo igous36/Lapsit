@@ -93,6 +93,16 @@ impl Activity {
         self.open_since = Some(now_ms);
     }
 
+    /// 在这里切开：返回到此为止的活跃区间，接着为下一次会话计时。状态（包括手动暂停）不变。
+    pub fn split(&mut self, now_ms: u64) -> Vec<Interval> {
+        let open = self.open_since.is_some();
+        self.close_open(now_ms);
+        if open {
+            self.open_since = Some(now_ms);
+        }
+        std::mem::take(&mut self.closed)
+    }
+
     /// 结束录制，返回这次会话的全部活跃区间。
     pub fn stop(&mut self, now_ms: u64) -> Vec<Interval> {
         self.close_open(now_ms);
@@ -253,6 +263,21 @@ mod tests {
         assert_eq!(a.update(2000, active()), None);
         assert_eq!(a.set_manual_pause(false, 3000), Some(RecState::Recording));
         assert_eq!(a.active_ms(4000), 2000);
+    }
+
+    #[test]
+    fn split_keeps_state() {
+        let mut a = Activity::new(ActivityConfig::default());
+        a.start(0);
+        assert_eq!(a.split(5000), vec![Interval { start_ms: 0, end_ms: 5000 }]);
+        assert!(a.is_capturing());
+        assert_eq!(a.active_ms(6000), 1000);
+
+        a.set_manual_pause(true, 7000);
+        assert_eq!(a.split(9000), vec![Interval { start_ms: 5000, end_ms: 7000 }]);
+        assert_eq!(a.state(), RecState::Paused(PauseReason::Manual));
+        a.set_manual_pause(false, 10_000);
+        assert_eq!(a.active_ms(11_000), 1000);
     }
 
     #[test]

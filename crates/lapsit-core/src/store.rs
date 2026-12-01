@@ -86,6 +86,8 @@ pub struct FrameEntry {
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoredFrame {
     pub session_id: String,
+    /// 这帧所在会话的来源："window"（窗口捕获）或 "ps-plugin"（插件读的画布）。
+    pub source: String,
     pub seq: u64,
     pub path: PathBuf,
     pub thumb_path: PathBuf,
@@ -304,6 +306,7 @@ impl Store {
                 last_active = e.active_ms;
                 out.push(StoredFrame {
                     session_id: s.id.clone(),
+                    source: s.source.clone(),
                     seq: e.seq,
                     path: dir.join("frames").join(frame_name(e.seq)),
                     thumb_path: dir.join("thumbs").join(frame_name(e.seq)),
