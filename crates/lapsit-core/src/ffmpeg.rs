@@ -137,6 +137,9 @@ pub fn filter_graph(plan: &RenderPlan, encoder: Encoder) -> String {
 }
 
 /// 完整的 ffmpeg 参数。
+///
+/// 清单末尾重复了最后一帧，旧版 ffmpeg（6.x）才会算上最后一帧的时长；新版（7、8）会把重复的那一行也算进片长，
+/// 多出来一段。所以输出再用 `-t` 截到计划的片长，各版本结果一致。
 pub fn build_args(plan: &RenderPlan, concat_path: &Path, out_path: &Path, encoder: Encoder) -> Vec<String> {
     let mut a: Vec<String> = [
         "-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-progress", "pipe:1", "-nostats", "-f", "concat", "-safe",
@@ -150,6 +153,8 @@ pub fn build_args(plan: &RenderPlan, concat_path: &Path, out_path: &Path, encode
     a.push(filter_graph(plan, encoder));
     a.extend(["-map", "[v]", "-an"].map(String::from));
     a.extend(encoder.args().into_iter().map(String::from));
+    a.push("-t".into());
+    a.push(format!("{:.3}", plan.total_secs));
     a.push(out_path.to_string_lossy().into_owned());
     a
 }
@@ -282,6 +287,9 @@ mod tests {
         let i = a.iter().position(|x| x == "-i").unwrap();
         assert_eq!(a[i + 1], "list.txt");
         assert!(a.contains(&"libx264".to_string()));
+        let t = a.iter().position(|x| x == "-t").unwrap();
+        assert_eq!(a[t + 1], "1.000");
+        assert_eq!(t + 3, a.len(), "-t 要放在输出文件前面");
     }
 
     #[test]
