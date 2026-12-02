@@ -82,6 +82,11 @@ fn run(data_dir: PathBuf, socket: &str) -> anyhow::Result<()> {
             lapsit_recorder::log!("已经有一个录制服务在运行");
             return Ok(());
         }
+        // 另一个录制服务在不同的权限环境里占着这个名字（比如应用容器里启动的那个）时，Windows 报的是拒绝访问
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            lapsit_recorder::log!("IPC 名字 {socket} 被占用（{e}），多半已经有一个录制服务在运行，这个退出");
+            return Ok(());
+        }
         Err(e) => return Err(e.into()),
     }
     if plugin_cfg.enabled {
