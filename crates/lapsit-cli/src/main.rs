@@ -71,6 +71,9 @@ enum Cmd {
         /// 跳过缩放、平移造成的跳动帧
         #[arg(long)]
         skip_view_jumps: bool,
+        /// 有 PS 插件读的画布帧时也带上窗口截图帧（默认只用画布帧）
+        #[arg(long)]
+        all_sources: bool,
         /// 开头保留更多帧（1 是均匀）
         #[arg(long, default_value_t = 1.0)]
         early_density: f64,
@@ -179,6 +182,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             hold_end,
             fill,
             skip_view_jumps,
+            all_sources,
             early_density,
             preview,
             software,
@@ -186,11 +190,18 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         } => {
             let store = open_store(&data_dir)?;
             let arts = store.artworks()?;
-            let art = arts
-                .iter()
-                .find(|a| a.id == artwork)
-                .or_else(|| arts.iter().find(|a| a.name.eq_ignore_ascii_case(&artwork)))
-                .with_context(|| format!("没有作品 {artwork}"))?;
+            let by_name: Vec<_> = arts.iter().filter(|a| a.name.eq_ignore_ascii_case(&artwork)).collect();
+            let art = match arts.iter().find(|a| a.id == artwork) {
+                Some(a) => a,
+                None => match by_name.as_slice() {
+                    [a] => *a,
+                    [] => bail!("没有作品 {artwork}"),
+                    _ => {
+                        let ids: Vec<&str> = by_name.iter().map(|a| a.id.as_str()).collect();
+                        bail!("有 {} 张作品叫 {artwork}，请用 id：{}", ids.len(), ids.join("、"))
+                    }
+                },
+            };
             let aspect = Aspect::parse(&aspect).with_context(|| format!("不认识的画幅 {aspect}"))?;
             let gif = out.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"));
             let opts = ExportOptions {
@@ -203,6 +214,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                 long_edge: if preview { Some(480) } else { long_edge },
                 fill: fill.map(Fill::Color).unwrap_or(Fill::Blur),
                 early_density,
+                prefer_canvas: !all_sources,
                 ..Default::default()
             };
             let frames = store.frames(&art.id)?;

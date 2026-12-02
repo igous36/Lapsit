@@ -93,6 +93,16 @@ impl Activity {
         self.open_since = Some(now_ms);
     }
 
+    /// 在这里切开：返回到此为止的活跃区间，接着为下一次会话计时。状态（包括手动暂停）不变。
+    pub fn split(&mut self, now_ms: u64) -> Vec<Interval> {
+        let open = self.open_since.is_some();
+        self.close_open(now_ms);
+        if open {
+            self.open_since = Some(now_ms);
+        }
+        std::mem::take(&mut self.closed)
+    }
+
     /// 结束录制，返回这次会话的全部活跃区间。
     pub fn stop(&mut self, now_ms: u64) -> Vec<Interval> {
         self.close_open(now_ms);
@@ -170,6 +180,13 @@ impl Activity {
         closed + self.open_since.map(|s| now_ms.saturating_sub(s)).unwrap_or(0)
     }
 
+    /// 到 `t_ms` 那一刻为止的活跃时长，只算 `t_ms` 之前的部分。给帧记活跃时间用：
+    /// 帧在抓到之后才写下，用抓帧时间算才和帧上的时间对得上。
+    pub fn active_ms_at(&self, t_ms: u64) -> u64 {
+        let closed: u64 = self.closed.iter().map(|i| i.end_ms.min(t_ms).saturating_sub(i.start_ms)).sum();
+        closed + self.open_since.map(|s| t_ms.saturating_sub(s)).unwrap_or(0)
+    }
+
     /// 已经结束的活跃区间（不含正在进行的那段）。
     pub fn intervals(&self) -> &[Interval] {
         &self.closed
@@ -214,6 +231,22 @@ mod tests {
     }
 
     #[test]
+    fn active_at_capture_time() {
+        let mut a = Activity::new(ActivityConfig::default());
+        a.start(0);
+        let unfocused = Presence { target_foreground: false, ..active() };
+        a.update(10_000, unfocused);
+        a.update(30_000, active());
+        // 第一段里抓的帧只算到它自己那一刻
+        assert_eq!(a.active_ms_at(4_000), 4_000);
+        // 暂停那段里的时间点不再增长
+        assert_eq!(a.active_ms_at(20_000), 10_000);
+        // 第二段里
+        assert_eq!(a.active_ms_at(35_000), 15_000);
+        assert_eq!(a.active_ms_at(35_000), a.active_ms(35_000));
+    }
+
+    #[test]
     fn unfocused_allowed_when_configured() {
         let mut a = Activity::new(ActivityConfig { pause_when_unfocused: false, ..Default::default() });
         a.start(0);
@@ -230,6 +263,21 @@ mod tests {
         assert_eq!(a.update(2000, active()), None);
         assert_eq!(a.set_manual_pause(false, 3000), Some(RecState::Recording));
         assert_eq!(a.active_ms(4000), 2000);
+    }
+
+    #[test]
+    fn split_keeps_state() {
+        let mut a = Activity::new(ActivityConfig::default());
+        a.start(0);
+        assert_eq!(a.split(5000), vec![Interval { start_ms: 0, end_ms: 5000 }]);
+        assert!(a.is_capturing());
+        assert_eq!(a.active_ms(6000), 1000);
+
+        a.set_manual_pause(true, 7000);
+        assert_eq!(a.split(9000), vec![Interval { start_ms: 5000, end_ms: 7000 }]);
+        assert_eq!(a.state(), RecState::Paused(PauseReason::Manual));
+        a.set_manual_pause(false, 10_000);
+        assert_eq!(a.active_ms(11_000), 1000);
     }
 
     #[test]

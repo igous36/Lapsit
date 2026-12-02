@@ -4,6 +4,7 @@
 use lapsit_core::protocol::SOCKET_NAME;
 use lapsit_core::store::Store;
 use lapsit_recorder::config::{default_data_dir, Config};
+use lapsit_recorder::plugin::{PluginHub, Wire, WithPlugin};
 use lapsit_recorder::service::{Service, ServiceOptions};
 use lapsit_recorder::{ipc, log};
 use std::path::PathBuf;
@@ -35,7 +36,20 @@ fn main() {
 
 fn run(data_dir: PathBuf, socket: &str) -> anyhow::Result<()> {
     std::fs::create_dir_all(&data_dir)?;
-    log::init(&data_dir.join("recorder.log"));
+    let log_path = log::init(&data_dir.join("recorder.log"));
+    lapsit_recorder::log!(
+        "录制服务 {} 启动中（PID {}），日志 {}",
+        env!("CARGO_PKG_VERSION"),
+        std::process::id(),
+        log_path.as_deref().map(|p| p.display().to_string()).unwrap_or_else(|| "写不了".into())
+    );
+    // 哪个线程崩了都记进日志：发布版没有控制台，不记就什么都看不到
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current().name().unwrap_or("?").to_string();
+        lapsit_recorder::log!("线程 {thread} 崩溃：{info}");
+        default_hook(info);
+    }));
     let cfg = Config::load_or_init(&data_dir.join("config.json"))?;
     let store_dir = cfg.store_dir(&data_dir);
     let (store, report) = Store::open(&store_dir)?;
@@ -55,6 +69,11 @@ fn run(data_dir: PathBuf, socket: &str) -> anyhow::Result<()> {
         lapsit_recorder::log!("这个系统还不支持窗口捕获，录制服务只提供 IPC");
         (lapsit_recorder::platform::UnsupportedPlatform, lapsit_recorder::capture::UnsupportedCapture)
     };
+    // 录 PS 时优先用插件读画布，插件没连上就用窗口捕获
+    let hub = PluginHub::default();
+    let plugin_cfg = cfg.plugin.clone();
+    let wire = Wire { min_interval_ms: cfg.gate.min_interval_ms, max_edge: plugin_cfg.max_edge };
+    let capture = WithPlugin { hub: hub.clone(), fallback: capture };
     let (svc, handle) = Service::new(cfg, ServiceOptions::default(), store, platform, capture);
 
     match ipc::serve(socket, handle) {
@@ -63,7 +82,17 @@ fn run(data_dir: PathBuf, socket: &str) -> anyhow::Result<()> {
             lapsit_recorder::log!("已经有一个录制服务在运行");
             return Ok(());
         }
+        // 另一个录制服务在不同的权限环境里占着这个名字（比如应用容器里启动的那个）时，Windows 报的是拒绝访问
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            lapsit_recorder::log!("IPC 名字 {socket} 被占用（{e}），多半已经有一个录制服务在运行，这个退出");
+            return Ok(());
+        }
         Err(e) => return Err(e.into()),
+    }
+    if plugin_cfg.enabled {
+        if let Err(e) = hub.serve(plugin_cfg.port, wire) {
+            lapsit_recorder::log!("PS 插件端口 {} 用不了（{e}），只用窗口捕获", plugin_cfg.port);
+        }
     }
     lapsit_recorder::log!("录制服务启动，帧仓库在 {}", store_dir.display());
     svc.run();

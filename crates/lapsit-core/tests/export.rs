@@ -18,6 +18,16 @@ fn probe_duration(path: &Path) -> f64 {
     String::from_utf8_lossy(&out.stdout).trim().parse().expect("时长")
 }
 
+/// 视频流的像素格式、色彩范围和色彩矩阵。
+fn probe_color(path: &Path) -> String {
+    let out = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt,color_range,color_space", "-of", "csv=p=0"])
+        .arg(path)
+        .output()
+        .expect("ffprobe");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
 #[test]
 fn record_then_export() {
     let Some(ff) = ffmpeg::locate(&[]) else {
@@ -84,6 +94,8 @@ fn record_then_export() {
     assert_eq!(last, 1.0);
     let d = probe_duration(&out);
     assert!((d - 4.0).abs() < 0.2, "片长 {d}");
+    // 播放器和网站普遍按 BT.709、有限范围解读 H.264，标错了颜色会发灰或偏色
+    assert_eq!(probe_color(&out), "yuv420p,tv,bt709");
     assert!(!out.with_extension("lapsit-concat.txt").exists());
 
     let gif = dir.path().join("out.gif");

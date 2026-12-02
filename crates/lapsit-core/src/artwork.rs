@@ -3,12 +3,17 @@
 //! 同一张画跨多天、多次打开，要接到同一个作品下面，所以先找标题里像文件名的部分
 //! （带 .psd、.kra、.clip 这类扩展名），找不到再按各软件的标题格式猜。
 //! 认不出来（比如 PS 的主页，没有打开文档）返回 `None`，这时不录。
+//!
+//! 没保存过的文档（名字里没有扩展名，比如 PS 的“未标题-1”）`saved` 是 false：
+//! 软件每次启动都重新编号，不同的画会撞名，调用方要再加上窗口之类的区分。
 
 /// 认出来的作品：`key` 用来比较是不是同一张，`name` 给人看。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArtworkGuess {
     pub key: String,
     pub name: String,
+    /// 名字是文件名（带扩展名），跨天、重开软件都能认回同一张。
+    pub saved: bool,
 }
 
 const ART_EXTENSIONS: &[&str] = &[
@@ -36,6 +41,16 @@ fn has_art_extension(token: &str) -> bool {
             ART_EXTENSIONS.contains(&ext.as_str())
         }
         _ => false,
+    }
+}
+
+/// 像不像文件名：有主名，扩展名是 1–5 个字母数字（PS 还能存 gif、pdf 等列表外的格式）。
+fn looks_like_file(name: &str) -> bool {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) => {
+            !stem.trim().is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        }
+        None => false,
     }
 }
 
@@ -78,15 +93,15 @@ pub fn guess_from_title(process: &str, title: &str) -> Option<ArtworkGuess> {
         let part = strip_dirty_marks(part);
         let name = part.rsplit(['/', '\\']).next().unwrap_or(part).trim();
         if has_art_extension(name) {
-            return Some(make(name));
+            return Some(make(name, true));
         }
     }
 
     // 2. 按软件的标题格式
     let proc = process.to_ascii_lowercase();
     let candidate = if proc.starts_with("photoshop") {
-        // "未标题-1 @ 66.7% (图层 1, RGB/8#) *"
-        title.split(" @ ").next().unwrap_or(title)
+        // "未标题-1 @ 66.7% (图层 1, RGB/8#) *"。没有 " @ " 的不是文档窗口（主页、启动时的对话框之类）
+        title.split_once(" @ ")?.0
     } else {
         // "名字 - 软件名"
         match title.rsplit_once(" - ") {
@@ -98,11 +113,11 @@ pub fn guess_from_title(process: &str, title: &str) -> Option<ArtworkGuess> {
     if candidate.is_empty() || is_app_name(candidate) {
         return None;
     }
-    Some(make(candidate))
+    Some(make(candidate, looks_like_file(candidate)))
 }
 
-fn make(name: &str) -> ArtworkGuess {
-    ArtworkGuess { key: name.to_lowercase(), name: name.to_string() }
+fn make(name: &str, saved: bool) -> ArtworkGuess {
+    ArtworkGuess { key: name.to_lowercase(), name: name.to_string(), saved }
 }
 
 #[cfg(test)]
@@ -118,6 +133,8 @@ mod tests {
         assert_eq!(key("Photoshop.exe", "commission_03.psd @ 33.3% (Layer 1, RGB/8#) *").as_deref(), Some("commission_03.psd"));
         assert_eq!(key("Photoshop.exe", "未标题-1 @ 66.7% (图层 1, RGB/8#) *").as_deref(), Some("未标题-1"));
         assert_eq!(key("Photoshop.exe", "Adobe Photoshop 2025"), None);
+        // PS 启动时弹的对话框
+        assert_eq!(key("Photoshop.exe", "ccx_fnft_dialog_name"), None);
     }
 
     #[test]
@@ -138,5 +155,17 @@ mod tests {
         let a = guess_from_title("Photoshop.exe", "Sky.psd @ 50% (RGB/8)").unwrap();
         let b = guess_from_title("Photoshop.exe", "sky.PSD @ 25% (Layer 3, RGB/8) *").unwrap();
         assert_eq!(a.key, b.key);
+    }
+
+    #[test]
+    fn unsaved_documents() {
+        let saved = |p: &str, t: &str| guess_from_title(p, t).unwrap().saved;
+        assert!(saved("Photoshop.exe", "sky.psd @ 50% (RGB/8)"));
+        assert!(saved("Photoshop.exe", "anim.gif @ 100% (RGB/8)"));
+        assert!(saved("krita.exe", "[*]my cat.kra - Krita"));
+        assert!(!saved("Photoshop.exe", "未标题-1 @ 100%(RGB/8) *"));
+        assert!(!saved("Photoshop.exe", "Untitled-2 @ 66.7% (Layer 1, RGB/8#)"));
+        assert!(!saved("CLIPStudioPaint.exe", "Page 1 - CLIP STUDIO PAINT"));
+        assert!(!saved("Photoshop.exe", "v2. final @ 100% (RGB/8)"));
     }
 }

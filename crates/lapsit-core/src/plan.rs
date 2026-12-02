@@ -77,6 +77,8 @@ pub struct ExportOptions {
     pub early_density: f64,
     /// 只导出这段时间（Unix 毫秒，含两端）。
     pub range: Option<(u64, u64)>,
+    /// 作品里有插件直接读的画布帧时，只用这些帧（窗口截图带界面、尺寸也不同，混在一起会闪）。
+    pub prefer_canvas: bool,
 }
 
 impl Default for ExportOptions {
@@ -93,6 +95,7 @@ impl Default for ExportOptions {
             fill: Fill::Blur,
             early_density: 1.0,
             range: None,
+            prefer_canvas: true,
         }
     }
 }
@@ -168,11 +171,16 @@ fn select(frames: &[&StoredFrame], k: usize, density: f64) -> Vec<usize> {
     out
 }
 
+/// 插件直接读画布的会话来源名。
+pub const CANVAS_SOURCE: &str = "ps-plugin";
+
 pub fn plan(all: &[StoredFrame], opts: &ExportOptions) -> Result<RenderPlan, PlanError> {
     let fps = opts.fps.max(1);
+    let canvas_only = opts.prefer_canvas && all.iter().any(|f| f.source == CANVAS_SOURCE);
     let mut frames: Vec<&StoredFrame> = all
         .iter()
         .filter(|f| opts.range.is_none_or(|(a, b)| f.t_ms >= a && f.t_ms <= b))
+        .filter(|f| !canvas_only || f.source == CANVAS_SOURCE)
         .collect();
     if frames.is_empty() {
         return Err(PlanError::NoFrames);
@@ -273,6 +281,7 @@ mod tests {
                 view_jump: false,
                 width: 4000,
                 height: 3000,
+                source: "window".into(),
             })
             .collect()
     }
@@ -356,6 +365,27 @@ mod tests {
         assert_eq!(output_size(4000, 3000, Aspect::Landscape16x9, Some(1280)), (1280, 720));
         assert_eq!(output_size(4000, 3000, Aspect::Portrait4x5, Some(1350)), (1080, 1350));
         assert_eq!(output_size(500, 500, Aspect::Square, Some(480)), (480, 480));
+    }
+
+    #[test]
+    fn canvas_frames_are_preferred() {
+        let mut fs = frames(10, 1_000);
+        for f in &mut fs[4..] {
+            f.source = CANVAS_SOURCE.into();
+            f.width = 2560;
+            f.height = 1707;
+        }
+        let opts = ExportOptions { target_secs: None, speed: 1.0, hold_end_secs: 0.0, ..Default::default() };
+        let p = plan(&fs, &opts).unwrap();
+        assert!(p.frames.iter().all(|f| fs[4..].iter().any(|c| c.path == f.path)));
+        assert_eq!(p.out_width, 2560);
+
+        let all = plan(&fs, &ExportOptions { prefer_canvas: false, ..opts.clone() }).unwrap();
+        assert!(all.frames.iter().any(|f| f.path == fs[0].path));
+
+        // 没有画布帧就照常用窗口帧
+        let win = frames(10, 1_000);
+        assert!(plan(&win, &opts).is_ok());
     }
 
     #[test]

@@ -1,0 +1,354 @@
+//! Photoshop 插件来源：插件在 PS 里取整张画布的合成图，通过本机 WebSocket 发过来。
+//!
+//! 和窗口捕获比：只有画布本身，不带界面，也不受缩放、平移影响。插件连着的时候，录 PS 优先用它，
+//! 断开了就退回窗口捕获（见 [`WithPlugin`]）。
+//!
+//! 连接上的消息（一行 JSON 一条，帧数据是紧跟在 `frame` 后面的一条二进制消息）：
+//!
+//! - 插件 → 服务：`{"type":"hello","ps_version":"..","plugin_version":".."}`，
+//!   `{"type":"frame","width":w,"height":h,"components":3|4,"doc_id":1,"doc_title":".."}` + 像素（RGB 或 RGBA，逐行紧排）
+//! - 服务 → 插件：`{"type":"config","min_interval_ms":2000,"max_edge":3072,"recorder_path":"C:\\..\\lapsit-recorder.exe"}`，
+//!   `{"type":"state","capturing":true}`（只有在录、没暂停时才取图，省 PS 的时间）
+//!
+//! `recorder_path` 是录制服务自己的位置，插件记下来，下次 PS 启动时连不上就用它把录制服务拉起来。
+
+use crate::capture::{CaptureBackend, CaptureSession};
+use crate::platform::TargetWindow;
+use crate::sink::FrameSink;
+use lapsit_core::frame::{Frame, PixelFormat, RelRect};
+use serde::{Deserialize, Serialize};
+use std::io;
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+use tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tungstenite::protocol::WebSocketConfig;
+use tungstenite::{Error as WsError, Message};
+
+/// 插件相关设置。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PluginConfig {
+    pub enabled: bool,
+    /// 只监听 127.0.0.1。
+    pub port: u16,
+    /// 插件取图的长边上限。插件按 PS 缩略层级取不超过它的最大一层（长宽逐次减半），越大 PS 每次占用越久。
+    pub max_edge: u32,
+}
+
+impl Default for PluginConfig {
+    fn default() -> Self {
+        Self { enabled: true, port: 47810, max_edge: 3072 }
+    }
+}
+
+/// 发给插件的设置。
+#[derive(Clone, Copy, Debug)]
+pub struct Wire {
+    pub min_interval_ms: u64,
+    pub max_edge: u32,
+}
+
+/// 单帧最多这么多像素（16384²），防止坏数据把内存吃光。
+const MAX_PIXELS: u64 = 16384 * 16384;
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum FromPlugin {
+    Hello {
+        #[serde(default)]
+        ps_version: String,
+        #[serde(default)]
+        plugin_version: String,
+    },
+    Frame(FrameHeader),
+}
+
+#[derive(Debug, Deserialize)]
+struct FrameHeader {
+    width: u32,
+    height: u32,
+    components: u32,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ToPlugin {
+    Config {
+        min_interval_ms: u64,
+        max_edge: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        recorder_path: Option<String>,
+    },
+    State {
+        capturing: bool,
+    },
+}
+
+#[derive(Default)]
+struct HubState {
+    /// 当前连着的插件（只认最新连上的那个）。
+    client: Option<u64>,
+    next_id: u64,
+    /// 录 PS 并且用插件来源时，帧送到这里。
+    sink: Option<FrameSink>,
+}
+
+/// 插件连接的共享状态。克隆出来的都指向同一份。
+#[derive(Clone, Default)]
+pub struct PluginHub {
+    inner: Arc<Mutex<HubState>>,
+}
+
+impl PluginHub {
+    pub fn connected(&self) -> bool {
+        self.inner.lock().expect("锁").client.is_some()
+    }
+
+    fn attach(&self, sink: FrameSink) {
+        self.inner.lock().expect("锁").sink = Some(sink);
+    }
+
+    fn detach(&self) {
+        self.inner.lock().expect("锁").sink = None;
+    }
+
+    /// 插件现在该不该取图：在用插件来源录，而且没暂停。
+    fn capturing(&self) -> bool {
+        self.inner.lock().expect("锁").sink.as_ref().is_some_and(|s| s.wanted())
+    }
+
+    fn deliver(&self, frame: Frame) {
+        let sink = self.inner.lock().expect("锁").sink.clone();
+        if let Some(s) = sink {
+            s.put(frame, lapsit_core::now_ms());
+        }
+    }
+
+    fn register(&self) -> u64 {
+        let mut s = self.inner.lock().expect("锁");
+        s.next_id += 1;
+        s.client = Some(s.next_id);
+        s.next_id
+    }
+
+    fn unregister(&self, id: u64) {
+        let mut s = self.inner.lock().expect("锁");
+        if s.client == Some(id) {
+            s.client = None;
+        }
+    }
+
+    fn is_current(&self, id: u64) -> bool {
+        self.inner.lock().expect("锁").client == Some(id)
+    }
+
+    /// 在 127.0.0.1 上监听插件连接。端口被占用时返回错误。
+    pub fn serve(&self, port: u16, wire: Wire) -> io::Result<JoinHandle<()>> {
+        self.serve_on(TcpListener::bind(("127.0.0.1", port))?, wire)
+    }
+
+    /// 在已经绑好的端口上监听（测试用随机端口）。
+    pub fn serve_on(&self, listener: TcpListener, wire: Wire) -> io::Result<JoinHandle<()>> {
+        let hub = self.clone();
+        std::thread::Builder::new().name("lapsit-plugin".into()).spawn(move || {
+            for conn in listener.incoming() {
+                match conn {
+                    Ok(stream) => {
+                        let hub = hub.clone();
+                        let _ = std::thread::Builder::new().name("lapsit-plugin-conn".into()).spawn(move || {
+                            if let Err(e) = handle(stream, &hub, wire) {
+                                crate::log!("PS 插件连接出错：{e}");
+                            }
+                        });
+                    }
+                    Err(e) => crate::log!("PS 插件连接失败：{e}"),
+                }
+            }
+        })
+    }
+}
+
+/// 网页也能连本机的 WebSocket：带 http(s) 来源的一律拒绝，只给插件和本机程序用。
+#[allow(clippy::result_large_err)] // 签名是 tungstenite 定的
+fn check_origin(req: &Request, resp: Response) -> Result<Response, ErrorResponse> {
+    let origin = req.headers().get("origin").and_then(|o| o.to_str().ok()).unwrap_or("");
+    let o = origin.to_ascii_lowercase();
+    if o.starts_with("http://") || o.starts_with("https://") {
+        let mut e = ErrorResponse::new(Some("forbidden".into()));
+        *e.status_mut() = tungstenite::http::StatusCode::FORBIDDEN;
+        return Err(e);
+    }
+    Ok(resp)
+}
+
+fn send(ws: &mut tungstenite::WebSocket<TcpStream>, msg: &ToPlugin) -> anyhow::Result<()> {
+    Ok(ws.send(Message::text(serde_json::to_string(msg).expect("能序列化")))?)
+}
+
+fn handle(stream: TcpStream, hub: &PluginHub, wire: Wire) -> anyhow::Result<()> {
+    stream.set_nodelay(true)?;
+    let cfg = WebSocketConfig::default().max_message_size(Some(1 << 30)).max_frame_size(Some(1 << 30));
+    let mut ws = tungstenite::accept_hdr_with_config(stream, check_origin, Some(cfg)).map_err(|e| anyhow::anyhow!("握手失败：{e}"))?;
+    // 读超时让循环能定期把“该不该取图”推给插件
+    ws.get_ref().set_read_timeout(Some(Duration::from_millis(200)))?;
+    let id = hub.register();
+    crate::log!("PS 插件连上了");
+    let result = serve_conn(&mut ws, hub, id, wire);
+    hub.unregister(id);
+    crate::log!("PS 插件断开了");
+    result
+}
+
+fn serve_conn(ws: &mut tungstenite::WebSocket<TcpStream>, hub: &PluginHub, id: u64, wire: Wire) -> anyhow::Result<()> {
+    let recorder_path = std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned());
+    send(ws, &ToPlugin::Config { min_interval_ms: wire.min_interval_ms, max_edge: wire.max_edge, recorder_path })?;
+    let mut told: Option<bool> = None;
+    let mut header: Option<FrameHeader> = None;
+    loop {
+        // 又连上了一个新的插件（比如插件重载），旧连接就不用了
+        if !hub.is_current(id) {
+            let _ = ws.close(None);
+            return Ok(());
+        }
+        let capturing = hub.capturing();
+        if told != Some(capturing) {
+            send(ws, &ToPlugin::State { capturing })?;
+            told = Some(capturing);
+        }
+        match ws.read() {
+            Ok(Message::Text(t)) => match serde_json::from_str::<FromPlugin>(t.as_str()) {
+                Ok(FromPlugin::Hello { ps_version, plugin_version }) => {
+                    crate::log!("PS 插件 {plugin_version}，Photoshop {ps_version}");
+                }
+                Ok(FromPlugin::Frame(h)) => header = Some(h),
+                Err(e) => crate::log!("看不懂插件的消息：{e}"),
+            },
+            Ok(Message::Binary(data)) => {
+                let Some(h) = header.take() else { continue };
+                match to_frame(&h, &data) {
+                    Ok(f) => hub.deliver(f),
+                    Err(e) => crate::log!("插件发来的画面不对：{e}"),
+                }
+            }
+            Ok(Message::Close(_)) => return Ok(()),
+            Ok(_) => {}
+            Err(WsError::Io(e)) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+            Err(WsError::ConnectionClosed | WsError::AlreadyClosed) => return Ok(()),
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+/// 插件发来的 RGB / RGBA 像素 → 帧。带透明的铺在白底上（和 PS 里看到的棋盘格不同，但导出更干净）。
+fn to_frame(h: &FrameHeader, data: &[u8]) -> anyhow::Result<Frame> {
+    let (w, hgt, c) = (h.width, h.height, h.components);
+    anyhow::ensure!(w > 0 && hgt > 0 && (w as u64) * (hgt as u64) <= MAX_PIXELS, "尺寸 {w}×{hgt}");
+    anyhow::ensure!(c == 3 || c == 4, "{c} 个通道");
+    let n = w as usize * hgt as usize;
+    anyhow::ensure!(data.len() == n * c as usize, "数据 {} 字节，应为 {}", data.len(), n * c as usize);
+    let mut rgba = Vec::with_capacity(n * 4);
+    if c == 3 {
+        for p in data.as_chunks::<3>().0 {
+            rgba.extend_from_slice(&[p[0], p[1], p[2], 255]);
+        }
+    } else {
+        for p in data.as_chunks::<4>().0 {
+            let a = p[3] as u32;
+            let over_white = |v: u8| ((v as u32 * a + 255 * (255 - a) + 127) / 255) as u8;
+            rgba.extend_from_slice(&[over_white(p[0]), over_white(p[1]), over_white(p[2]), 255]);
+        }
+    }
+    Ok(Frame::new(w, hgt, PixelFormat::Rgba8, rgba)?)
+}
+
+fn is_photoshop(process: &str) -> bool {
+    process.eq_ignore_ascii_case("Photoshop.exe") || process.eq_ignore_ascii_case("Photoshop")
+}
+
+/// 录 PS 时插件连着就用插件，否则用窗口捕获；用窗口捕获时插件一连上就让服务换过来。
+pub struct WithPlugin<C> {
+    pub hub: PluginHub,
+    pub fallback: C,
+}
+
+struct PluginSession(PluginHub);
+
+impl CaptureSession for PluginSession {
+    fn stop(self: Box<Self>) {
+        self.0.detach();
+    }
+    fn is_alive(&self) -> bool {
+        self.0.connected()
+    }
+    fn kind(&self) -> &'static str {
+        "ps-plugin"
+    }
+}
+
+/// PS 的窗口捕获：插件连上了就算被取代。
+struct WindowWhilePluginAway {
+    inner: Box<dyn CaptureSession>,
+    hub: PluginHub,
+}
+
+impl CaptureSession for WindowWhilePluginAway {
+    fn stop(self: Box<Self>) {
+        self.inner.stop();
+    }
+    fn is_alive(&self) -> bool {
+        self.inner.is_alive()
+    }
+    fn superseded(&self) -> bool {
+        self.hub.connected()
+    }
+    fn kind(&self) -> &'static str {
+        self.inner.kind()
+    }
+}
+
+impl<C: CaptureBackend> CaptureBackend for WithPlugin<C> {
+    fn start(
+        &self,
+        target: &TargetWindow,
+        crop: Option<RelRect>,
+        interval_ms: u64,
+        sink: FrameSink,
+    ) -> anyhow::Result<Box<dyn CaptureSession>> {
+        if !is_photoshop(&target.process) {
+            return self.fallback.start(target, crop, interval_ms, sink);
+        }
+        if self.hub.connected() {
+            self.hub.attach(sink);
+            return Ok(Box::new(PluginSession(self.hub.clone())));
+        }
+        let inner = self.fallback.start(target, crop, interval_ms, sink)?;
+        Ok(Box::new(WindowWhilePluginAway { inner, hub: self.hub.clone() }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rgb_and_rgba_become_frames() {
+        let f = to_frame(&FrameHeader { width: 2, height: 1, components: 3 }, &[1, 2, 3, 4, 5, 6]).unwrap();
+        assert_eq!((f.width, f.height, f.format), (2, 1, PixelFormat::Rgba8));
+        assert_eq!(f.rgb_at(1, 0), [4, 5, 6]);
+        // 全透明 → 白，半透明黑 → 灰，不透明照旧
+        let f = to_frame(&FrameHeader { width: 3, height: 1, components: 4 }, &[9, 9, 9, 0, 0, 0, 0, 128, 10, 20, 30, 255]).unwrap();
+        assert_eq!(f.rgb_at(0, 0), [255, 255, 255]);
+        assert_eq!(f.rgb_at(1, 0), [127, 127, 127]);
+        assert_eq!(f.rgb_at(2, 0), [10, 20, 30]);
+    }
+
+    #[test]
+    fn bad_frames_are_rejected() {
+        assert!(to_frame(&FrameHeader { width: 2, height: 2, components: 3 }, &[0; 11]).is_err());
+        assert!(to_frame(&FrameHeader { width: 0, height: 2, components: 3 }, &[]).is_err());
+        assert!(to_frame(&FrameHeader { width: 1, height: 1, components: 2 }, &[0, 0]).is_err());
+        assert!(to_frame(&FrameHeader { width: 20000, height: 20000, components: 3 }, &[]).is_err());
+    }
+}
