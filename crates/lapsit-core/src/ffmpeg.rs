@@ -40,10 +40,10 @@ impl Encoder {
             "+faststart",
         ];
         let mut a: Vec<&'static str> = match self {
-            // 线程数和前瞻帧数压低：默认按核数开线程、前瞻 40 帧，3000×2000 时要占 1 GB 以上，
-            // 开着 PS 时实测申请内存失败。延时视频画面变化慢，前瞻 20 帧够用。
+            // 线程数和前瞻帧数压低：默认按核数开线程、前瞻 40 帧，3000×2000 时要占 1.5 GB 左右，
+            // 开着 PS 时实测申请内存失败。4 线程、前瞻 10 帧约 0.65 GB；延时视频画面变化慢，画质看不出差别。
             Encoder::X264 => vec![
-                "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-threads", "4", "-rc-lookahead", "20", "-pix_fmt",
+                "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-threads", "4", "-rc-lookahead", "10", "-pix_fmt",
                 "yuv420p",
             ],
             Encoder::Nvenc => {
@@ -160,6 +160,8 @@ pub fn build_args(plan: &RenderPlan, concat_path: &Path, out_path: &Path, encode
     .map(String::from)
     .collect();
     a.push(concat_path.to_string_lossy().into_owned());
+    // 滤镜默认按核数开线程，每个线程都带着整幅的帧缓存，大画幅时很占内存
+    a.extend(["-filter_complex_threads", "4"].map(String::from));
     a.push("-filter_complex".into());
     a.push(filter_graph(plan, encoder));
     a.extend(["-map", "[v]", "-an"].map(String::from));
@@ -300,6 +302,8 @@ mod tests {
         assert!(a.contains(&"libx264".to_string()));
         let th = a.iter().position(|x| x == "-threads").unwrap();
         assert_eq!(a[th + 1], "4", "x264 要限制线程数，开着 PS 时内存不够");
+        let ft = a.iter().position(|x| x == "-filter_complex_threads").unwrap();
+        assert!(ft < a.iter().position(|x| x == "-filter_complex").unwrap());
         let t = a.iter().position(|x| x == "-t").unwrap();
         assert_eq!(a[t + 1], "1.000");
         assert_eq!(t + 3, a.len(), "-t 要放在输出文件前面");
