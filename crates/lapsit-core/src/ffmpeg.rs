@@ -40,7 +40,12 @@ impl Encoder {
             "+faststart",
         ];
         let mut a: Vec<&'static str> = match self {
-            Encoder::X264 => vec!["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"],
+            // 线程数和前瞻帧数压低：默认按核数开线程、前瞻 40 帧，3000×2000 时要占 1 GB 以上，
+            // 开着 PS 时实测申请内存失败。延时视频画面变化慢，前瞻 20 帧够用。
+            Encoder::X264 => vec![
+                "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-threads", "4", "-rc-lookahead", "20", "-pix_fmt",
+                "yuv420p",
+            ],
             Encoder::Nvenc => {
                 vec!["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-pix_fmt", "yuv420p"]
             }
@@ -293,6 +298,8 @@ mod tests {
         let i = a.iter().position(|x| x == "-i").unwrap();
         assert_eq!(a[i + 1], "list.txt");
         assert!(a.contains(&"libx264".to_string()));
+        let th = a.iter().position(|x| x == "-threads").unwrap();
+        assert_eq!(a[th + 1], "4", "x264 要限制线程数，开着 PS 时内存不够");
         let t = a.iter().position(|x| x == "-t").unwrap();
         assert_eq!(a[t + 1], "1.000");
         assert_eq!(t + 3, a.len(), "-t 要放在输出文件前面");
