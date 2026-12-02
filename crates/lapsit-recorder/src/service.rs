@@ -259,7 +259,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
                 self.release_held();
             }
         } else {
-            let guess = guess_from_title(&process, &title);
+            let guess = identify(&process, handle, &title);
             // 还是同一个文档（缩放比例、图层名变了）就不用等
             let settled = guess.as_ref().is_some_and(|g| g.key == old_key) || {
                 let since = match &self.title_pending {
@@ -342,7 +342,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         let bindings: Vec<Binding> = self.cfg.bindings.iter().filter(|b| b.auto_start).cloned().collect();
         for b in bindings {
             let Some(w) = self.platform.find_window(&b.process) else { continue };
-            let Some(g) = guess_from_title(&w.process, &w.title) else { continue };
+            let Some(g) = identify(&w.process, w.handle, &w.title) else { continue };
             if self.suppress.as_ref() == Some(&(w.handle, g.key.clone())) {
                 continue;
             }
@@ -373,7 +373,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         };
         for b in candidates {
             if let Some(w) = self.platform.find_window(&b.process) {
-                let g = guess_from_title(&w.process, &w.title)
+                let g = identify(&w.process, w.handle, &w.title)
                     .ok_or_else(|| anyhow::anyhow!("{} 里认不出当前文档，先打开或保存一个文件", b.name))?;
                 return self.start_with(&b, w, g, now);
             }
@@ -561,6 +561,16 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         };
         (resp, Flow::Continue)
     }
+}
+
+/// 认当前文档。没保存过的文档只在同一个窗口里算同一张：PS 每次启动都从“未标题-1”重新编号，
+/// 不同的画会撞名。窗口句柄在软件重启后会变，录制服务自己重启时不变，还能接着录。
+fn identify(process: &str, handle: u64, title: &str) -> Option<ArtworkGuess> {
+    let mut g = guess_from_title(process, title)?;
+    if !g.saved {
+        g.key = format!("{}#{handle:x}", g.key);
+    }
+    Some(g)
 }
 
 fn describe(state: RecState) -> &'static str {

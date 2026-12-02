@@ -199,3 +199,47 @@ fn capture_dying_restarts_recording() {
     assert!(sessions[0].frames >= 1);
     assert!(sessions.iter().all(|s| s.closed));
 }
+
+#[test]
+fn untitled_documents_are_per_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = Store::open(dir.path().join("store")).unwrap();
+    let store = Arc::new(store);
+    let world = Fake::default();
+    let untitled = |handle| TargetWindow { handle, process: "Photoshop.exe".into(), title: "未标题-1 @ 100%(RGB/8) *".into() };
+    {
+        let mut w = world.0.lock().unwrap();
+        w.window = Some(untitled(11));
+        w.presence = Presence { input_idle_ms: 0, target_foreground: true, blocked_foreground: false };
+    }
+    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 300 };
+    let (svc, handle) = Service::new(Config::default(), opts, store.clone(), world.clone(), world.clone());
+    let name = format!("lapsit-test-untitled-{}.sock", std::process::id());
+    ipc::serve(&name, handle).unwrap();
+    let svc_thread = std::thread::spawn(move || svc.run());
+    let mut c = Client::connect(&name).unwrap();
+
+    let first = wait_for(&mut c, "自动开录", |s| s.state == RecState::Recording).artwork.unwrap();
+    assert_eq!(first.name, "未标题-1");
+
+    // PS 关掉重开，新建的文档又叫“未标题-1”：是另一张画
+    world.0.lock().unwrap().window = None;
+    wait_for(&mut c, "窗口关掉后结束", |s| s.state == RecState::Idle);
+    world.0.lock().unwrap().window = Some(untitled(12));
+    let second = wait_for(&mut c, "重开后自动开录", |s| s.state == RecState::Recording).artwork.unwrap();
+    assert_eq!(second.name, "未标题-1");
+    assert_ne!(second.id, first.id);
+
+    // 保存过的文件重开 PS 还是同一张
+    world.0.lock().unwrap().window.as_mut().unwrap().title = "sea.psd @ 100%(RGB/8)".into();
+    let sea = wait_for(&mut c, "换到 sea", |s| s.artwork.as_ref().is_some_and(|a| a.name == "sea.psd")).artwork.unwrap();
+    world.0.lock().unwrap().window = None;
+    wait_for(&mut c, "窗口关掉后结束", |s| s.state == RecState::Idle);
+    world.0.lock().unwrap().window = Some(TargetWindow { title: "sea.psd @ 50%(RGB/8)".into(), ..untitled(13) });
+    let again = wait_for(&mut c, "重开 sea", |s| s.state == RecState::Recording).artwork.unwrap();
+    assert_eq!(again.id, sea.id);
+
+    assert_eq!(c.request(&Request::Shutdown).unwrap(), Response::Ok);
+    svc_thread.join().unwrap();
+    assert_eq!(store.artworks().unwrap().len(), 3);
+}
