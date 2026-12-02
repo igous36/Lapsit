@@ -33,9 +33,19 @@ impl Encoder {
     }
 
     fn args(self) -> Vec<&'static str> {
-        let mp4 = ["-movflags", "+faststart"];
+        // 标成 BT.709、有限范围（和滤镜里的转换一致）。不标的话显卡编码器会照搬 JPEG 的全范围，
+        // 有的播放器和网站会显示得发灰或偏色。
+        let mp4 = [
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-movflags",
+            "+faststart",
+        ];
         let mut a: Vec<&'static str> = match self {
-            Encoder::X264 => vec!["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"],
+            // 线程数和前瞻帧数压低：默认按核数开线程、前瞻 40 帧，3000×2000 时要占 1.5 GB 左右，
+            // 开着 PS 时实测申请内存失败。4 线程、前瞻 10 帧约 0.65 GB；延时视频画面变化慢，画质看不出差别。
+            Encoder::X264 => vec![
+                "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-threads", "4", "-rc-lookahead", "10", "-pix_fmt",
+                "yuv420p",
+            ],
             Encoder::Nvenc => {
                 vec!["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-pix_fmt", "yuv420p"]
             }
@@ -132,7 +142,8 @@ pub fn filter_graph(plan: &RenderPlan, encoder: Encoder) -> String {
     };
     match encoder {
         Encoder::Gif => format!("{body},split[ga][gb];[ga]palettegen=stats_mode=diff[gp];[gb][gp]paletteuse=dither=bayer:bayer_scale=4[v]"),
-        _ => format!("{body},format=yuv420p[v]"),
+        // JPEG 是 BT.601 全范围，转成视频通用的 BT.709 有限范围
+        _ => format!("{body},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v]"),
     }
 }
 
@@ -149,6 +160,8 @@ pub fn build_args(plan: &RenderPlan, concat_path: &Path, out_path: &Path, encode
     .map(String::from)
     .collect();
     a.push(concat_path.to_string_lossy().into_owned());
+    // 滤镜默认按核数开线程，每个线程都带着整幅的帧缓存，大画幅时很占内存
+    a.extend(["-filter_complex_threads", "4"].map(String::from));
     a.push("-filter_complex".into());
     a.push(filter_graph(plan, encoder));
     a.extend(["-map", "[v]", "-an"].map(String::from));
@@ -272,7 +285,7 @@ mod tests {
     fn graph_shapes() {
         let g = filter_graph(&plan(Fill::Blur), Encoder::X264);
         assert!(g.contains("boxblur=27:2"));
-        assert!(g.ends_with("fps=30,format=yuv420p[v]"));
+        assert!(g.ends_with("fps=30,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v]"));
         let g = filter_graph(&plan(Fill::Color("#1a2B3c".into())), Encoder::X264);
         assert!(g.contains("color=0x1a2B3c"));
         let g = filter_graph(&plan(Fill::Color("oops".into())), Encoder::Gif);
@@ -287,6 +300,10 @@ mod tests {
         let i = a.iter().position(|x| x == "-i").unwrap();
         assert_eq!(a[i + 1], "list.txt");
         assert!(a.contains(&"libx264".to_string()));
+        let th = a.iter().position(|x| x == "-threads").unwrap();
+        assert_eq!(a[th + 1], "4", "x264 要限制线程数，开着 PS 时内存不够");
+        let ft = a.iter().position(|x| x == "-filter_complex_threads").unwrap();
+        assert!(ft < a.iter().position(|x| x == "-filter_complex").unwrap());
         let t = a.iter().position(|x| x == "-t").unwrap();
         assert_eq!(a[t + 1], "1.000");
         assert_eq!(t + 3, a.len(), "-t 要放在输出文件前面");

@@ -21,5 +21,21 @@ jobs:
       - name: Install ffmpeg (Linux, for the export end-to-end test)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      # Node 22 自带 WebSocket：跑插件逻辑的单测，以及插件代码连真录制服务的测试
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test ps-plugin/test/lapsit.test.js
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Package the Photoshop plugin
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./ps-plugin/package.ps1
+          tar.exe -tf target/lapsit-ps-plugin.ccx
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: lapsit-ps-plugin
+          path: target/lapsit-ps-plugin.ccx

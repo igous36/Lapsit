@@ -15,6 +15,18 @@ pub trait CaptureBackend: Send {
 
 pub trait CaptureSession: Send {
     fn stop(self: Box<Self>);
+    /// 捕获线程还在跑。系统休眠醒来、显卡驱动重置等情况下它可能自己停掉。
+    fn is_alive(&self) -> bool {
+        true
+    }
+    /// 有更好的来源可用了（比如 PS 插件连上了），服务会换掉这个捕获，会话不断。
+    fn superseded(&self) -> bool {
+        false
+    }
+    /// 记在会话里的来源名。
+    fn kind(&self) -> &'static str {
+        "window"
+    }
 }
 
 #[cfg(windows)]
@@ -59,6 +71,10 @@ mod win {
         }
 
         fn on_frame_arrived(&mut self, frame: &mut WgcFrame, _c: InternalCaptureControl) -> Result<(), Self::Error> {
+            // 暂停中：不从显卡读回，几乎不花 CPU
+            if !self.flags.sink.wanted() {
+                return Ok(());
+            }
             if self.flags.self_throttle && self.last_read.is_some_and(|t| t.elapsed() < self.flags.interval) {
                 return Ok(());
             }
@@ -89,6 +105,10 @@ mod win {
     impl CaptureSession for Session {
         fn stop(self: Box<Self>) {
             let _ = self.0.stop();
+        }
+
+        fn is_alive(&self) -> bool {
+            !self.0.is_finished()
         }
     }
 

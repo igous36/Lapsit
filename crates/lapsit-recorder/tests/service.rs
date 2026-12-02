@@ -1,80 +1,18 @@
 //! 录制服务整条链路：假的窗口和捕获，真的变化门、写入线程、帧仓库和 IPC。
 
+mod common;
+
+use common::{draw, wait_for, Fake};
 use lapsit_core::activity::{PauseReason, Presence, RecState};
-use lapsit_core::frame::{Frame, PixelFormat, RelRect};
-use lapsit_core::protocol::{Event, Request, Response, Status};
+use lapsit_core::frame::{Frame, PixelFormat};
+use lapsit_core::protocol::{Event, Request, Response};
 use lapsit_core::store::Store;
-use lapsit_recorder::capture::{CaptureBackend, CaptureSession};
 use lapsit_recorder::config::Config;
 use lapsit_recorder::ipc::{self, Client};
-use lapsit_recorder::platform::{Platform, TargetWindow};
+use lapsit_recorder::platform::TargetWindow;
 use lapsit_recorder::service::{Service, ServiceOptions};
-use lapsit_recorder::sink::FrameSink;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
-
-#[derive(Default)]
-struct World {
-    window: Option<TargetWindow>,
-    presence: Presence,
-    sink: Option<FrameSink>,
-    captures_started: u32,
-}
-
-#[derive(Clone, Default)]
-struct Fake(Arc<Mutex<World>>);
-
-impl Platform for Fake {
-    fn find_window(&self, process: &str) -> Option<TargetWindow> {
-        self.0.lock().unwrap().window.clone().filter(|w| w.process.eq_ignore_ascii_case(process))
-    }
-    fn window_title(&self, handle: u64) -> Option<String> {
-        self.0.lock().unwrap().window.as_ref().filter(|w| w.handle == handle).map(|w| w.title.clone())
-    }
-    fn presence(&self, _t: &TargetWindow, _b: &[String]) -> Presence {
-        self.0.lock().unwrap().presence
-    }
-}
-
-struct FakeSession(Fake);
-impl CaptureSession for FakeSession {
-    fn stop(self: Box<Self>) {
-        self.0 .0.lock().unwrap().sink = None;
-    }
-}
-
-impl CaptureBackend for Fake {
-    fn start(&self, _t: &TargetWindow, _c: Option<RelRect>, _i: u64, sink: FrameSink) -> anyhow::Result<Box<dyn CaptureSession>> {
-        let mut w = self.0.lock().unwrap();
-        w.sink = Some(sink);
-        w.captures_started += 1;
-        Ok(Box::new(FakeSession(self.clone())))
-    }
-}
-
-fn wait_for(client: &mut Client, what: &str, f: impl Fn(&Status) -> bool) -> Status {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if let Response::Status(s) = client.request(&Request::Status).unwrap() {
-            if f(&s) {
-                return s;
-            }
-            assert!(Instant::now() < deadline, "等不到：{what}，现在是 {s:?}");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-fn draw(world: &Fake, canvas: &mut Frame, step: u32) {
-    for x in (step * 7) % 200..(step * 7) % 200 + 20 {
-        for y in 50..56 {
-            canvas.set_rgb(x, y + step % 100, [10, 20, 200]);
-        }
-    }
-    if let Some(s) = &world.0.lock().unwrap().sink {
-        s.put(canvas.clone(), lapsit_core::now_ms());
-    }
-}
 
 #[test]
 fn auto_start_switch_pause_stop() {
@@ -91,7 +29,7 @@ fn auto_start_switch_pause_stop() {
         w.window = Some(TargetWindow { handle: 7, process: "Photoshop.exe".into(), title: "sky.psd @ 50% (RGB/8) *".into() });
         w.presence = Presence { input_idle_ms: 0, target_foreground: true, blocked_foreground: false };
     }
-    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100 };
+    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 500 };
     let (svc, handle) = Service::new(cfg, opts, store.clone(), world.clone(), world.clone());
     let name = format!("lapsit-test-{}.sock", std::process::id());
     ipc::serve(&name, handle).unwrap();
@@ -124,19 +62,46 @@ fn auto_start_switch_pause_stop() {
     }
     assert_eq!(wait_for(&mut c, "状态", |_| true).frames, before);
 
-    // 4. 在 PS 里换了文档：自动换作品，捕获不重开
+    // 4. 在 PS 里换了文档：标题稳定一会儿后自动换作品，捕获不重开。
+    //    标题刚变时画的那笔先压着，换好后存进新作品
     world.0.lock().unwrap().window.as_mut().unwrap().title = "moon.psd @ 25% (Layer 1, RGB/8)".into();
-    let s = wait_for(&mut c, "换作品", |s| s.artwork.as_ref().is_some_and(|a| a.name == "moon.psd"));
-    assert_eq!(s.frames, 0);
-    assert_eq!(world.0.lock().unwrap().captures_started, 1);
+    std::thread::sleep(Duration::from_millis(60));
     draw(&world, &mut canvas, 20);
-    wait_for(&mut c, "新作品的第一帧", |s| s.frames >= 1);
+    assert_eq!(wait_for(&mut c, "状态", |_| true).artwork.unwrap().name, "sky.psd", "标题还没稳定");
+    let s = wait_for(&mut c, "换作品", |s| s.artwork.as_ref().is_some_and(|a| a.name == "moon.psd"));
+    assert_eq!(world.0.lock().unwrap().captures_started, 1);
+    let s = wait_for(&mut c, "压着的那帧进了新作品", |x| x.frames >= 1 && x.session_id == s.session_id);
+    let moon_session = s.session_id.clone();
+
+    // 只是缩放比例、图层名变了：同一个作品，不用等
+    world.0.lock().unwrap().window.as_mut().unwrap().title = "moon.psd @ 50% (Layer 2, RGB/8)".into();
+    std::thread::sleep(Duration::from_millis(60));
+    draw(&world, &mut canvas, 21);
+    wait_for(&mut c, "同一文档照常存帧", |x| x.frames >= 2);
+
+    // 标题闪成应用名又回来：不切断
+    world.0.lock().unwrap().window.as_mut().unwrap().title = "Adobe Photoshop 2027".into();
+    std::thread::sleep(Duration::from_millis(60));
+    world.0.lock().unwrap().window.as_mut().unwrap().title = "moon.psd @ 50% (Layer 2, RGB/8)".into();
+    std::thread::sleep(Duration::from_millis(400));
+    let s = wait_for(&mut c, "状态", |_| true);
+    assert_eq!((s.state, s.session_id.as_deref()), (RecState::Recording, moon_session.as_deref()));
 
     // 5. 切到别的软件：自动暂停；切回来恢复
     world.0.lock().unwrap().presence.target_foreground = false;
     wait_for(&mut c, "失焦暂停", |s| s.state == RecState::Paused(PauseReason::Unfocused));
+    // 暂停时捕获那边不用再读画面
+    assert!(!world.0.lock().unwrap().sink.as_ref().unwrap().wanted());
     world.0.lock().unwrap().presence.target_foreground = true;
     wait_for(&mut c, "恢复", |s| s.state == RecState::Recording);
+    assert!(world.0.lock().unwrap().sink.as_ref().unwrap().wanted());
+
+    // 5b. 一直认不出当前文档（比如文档全关了）：稳定后才结束；文档回来又自动开录
+    world.0.lock().unwrap().window.as_mut().unwrap().title = "Adobe Photoshop 2027".into();
+    wait_for(&mut c, "认不出文档后结束", |s| s.state == RecState::Idle);
+    world.0.lock().unwrap().window.as_mut().unwrap().title = "moon.psd @ 50% (Layer 2, RGB/8)".into();
+    let s = wait_for(&mut c, "文档回来后自动开录", |s| s.state == RecState::Recording);
+    assert_ne!(s.session_id, moon_session);
 
     // 6. 手动停：不会马上又自动开录
     assert!(matches!(c.request(&Request::Stop).unwrap(), Response::Status(s) if s.state == RecState::Idle));
@@ -161,9 +126,11 @@ fn auto_start_switch_pause_stop() {
     assert_eq!(c.request(&Request::Shutdown).unwrap(), Response::Ok);
     svc_thread.join().unwrap();
 
-    // 仓库里：两张作品，sky 有两次会话，全部正常结束
+    // 仓库里：两张作品，sky 有两次会话，moon 也是两次，全部正常结束
     let arts = store.artworks().unwrap();
     assert_eq!(arts.len(), 2);
+    let moon = arts.iter().find(|a| a.name == "moon.psd").unwrap();
+    assert_eq!(store.sessions(&moon.id).unwrap().len(), 2);
     let sessions = store.sessions(&sky_id).unwrap();
     assert_eq!(sessions.len(), 2);
     assert!(sessions.iter().all(|s| s.closed && !s.recovered));
@@ -184,5 +151,119 @@ fn auto_start_switch_pause_stop() {
         }
     }
     assert!(got_saved && paused);
-    assert_eq!(closed, 3);
+    assert_eq!(closed, 4);
+}
+
+#[test]
+fn capture_dying_restarts_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = Store::open(dir.path().join("store")).unwrap();
+    let store = Arc::new(store);
+    let mut cfg = Config::default();
+    cfg.gate.min_interval_ms = 60;
+    let world = Fake::default();
+    {
+        let mut w = world.0.lock().unwrap();
+        w.window = Some(TargetWindow { handle: 9, process: "Photoshop.exe".into(), title: "sea.psd @ 50% (RGB/8)".into() });
+        w.presence = Presence { input_idle_ms: 0, target_foreground: true, blocked_foreground: false };
+    }
+    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 300 };
+    let (svc, handle) = Service::new(cfg, opts, store.clone(), world.clone(), world.clone());
+    let name = format!("lapsit-test-death-{}.sock", std::process::id());
+    ipc::serve(&name, handle).unwrap();
+    let svc_thread = std::thread::spawn(move || svc.run());
+    let mut c = Client::connect(&name).unwrap();
+
+    let first = wait_for(&mut c, "自动开录", |s| s.state == RecState::Recording).session_id.unwrap();
+    // 比如系统休眠醒来后捕获线程没了：重开捕获，会话不断
+    world.0.lock().unwrap().capture_died = true;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while world.0.lock().unwrap().captures_started < 2 {
+        assert!(Instant::now() < deadline, "没有重开捕获");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut canvas = Frame::solid(320, 240, PixelFormat::Bgra8, [255, 255, 255, 255]);
+    draw(&world, &mut canvas, 1);
+    let s = wait_for(&mut c, "重开后存帧", |s| s.frames >= 1);
+    assert_eq!(s.session_id.as_deref(), Some(first.as_str()));
+
+    // 10 秒内又断：不再硬撑，结束这次会话，稍等一会儿自动开录新会话
+    world.0.lock().unwrap().capture_died = true;
+    let s = wait_for(&mut c, "新会话", |s| s.state == RecState::Recording && s.session_id.as_deref() != Some(first.as_str()));
+
+    assert_eq!(c.request(&Request::Shutdown).unwrap(), Response::Ok);
+    svc_thread.join().unwrap();
+    let id = s.artwork.unwrap().id;
+    let sessions = store.sessions(&id).unwrap();
+    assert_eq!(sessions.len(), 2);
+    assert!(sessions[0].frames >= 1);
+    assert!(sessions.iter().all(|s| s.closed));
+}
+
+#[test]
+fn untitled_documents_are_per_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = Store::open(dir.path().join("store")).unwrap();
+    let store = Arc::new(store);
+    let world = Fake::default();
+    let untitled = |handle| TargetWindow { handle, process: "Photoshop.exe".into(), title: "未标题-1 @ 100%(RGB/8) *".into() };
+    {
+        let mut w = world.0.lock().unwrap();
+        w.window = Some(untitled(11));
+        w.presence = Presence { input_idle_ms: 0, target_foreground: true, blocked_foreground: false };
+    }
+    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 300 };
+    let (svc, handle) = Service::new(Config::default(), opts, store.clone(), world.clone(), world.clone());
+    let name = format!("lapsit-test-untitled-{}.sock", std::process::id());
+    ipc::serve(&name, handle).unwrap();
+    let svc_thread = std::thread::spawn(move || svc.run());
+    let mut c = Client::connect(&name).unwrap();
+
+    let first = wait_for(&mut c, "自动开录", |s| s.state == RecState::Recording).artwork.unwrap();
+    assert_eq!(first.name, "未标题-1");
+
+    // PS 关掉重开，新建的文档又叫“未标题-1”：是另一张画
+    world.0.lock().unwrap().window = None;
+    wait_for(&mut c, "窗口关掉后结束", |s| s.state == RecState::Idle);
+    world.0.lock().unwrap().window = Some(untitled(12));
+    let second = wait_for(&mut c, "重开后自动开录", |s| s.state == RecState::Recording).artwork.unwrap();
+    assert_eq!(second.name, "未标题-1");
+    assert_ne!(second.id, first.id);
+
+    // 保存过的文件重开 PS 还是同一张
+    world.0.lock().unwrap().window.as_mut().unwrap().title = "sea.psd @ 100%(RGB/8)".into();
+    let sea = wait_for(&mut c, "换到 sea", |s| s.artwork.as_ref().is_some_and(|a| a.name == "sea.psd")).artwork.unwrap();
+    world.0.lock().unwrap().window = None;
+    wait_for(&mut c, "窗口关掉后结束", |s| s.state == RecState::Idle);
+    world.0.lock().unwrap().window = Some(TargetWindow { title: "sea.psd @ 50%(RGB/8)".into(), ..untitled(13) });
+    let again = wait_for(&mut c, "重开 sea", |s| s.state == RecState::Recording).artwork.unwrap();
+    assert_eq!(again.id, sea.id);
+
+    assert_eq!(c.request(&Request::Shutdown).unwrap(), Response::Ok);
+    svc_thread.join().unwrap();
+    assert_eq!(store.artworks().unwrap().len(), 3);
+}
+
+#[test]
+fn exits_after_apps_are_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = Store::open(dir.path().join("store")).unwrap();
+    let cfg = Config { exit_after_idle_secs: 1, ..Config::default() };
+    let world = Fake::default();
+    // PS 开着，但还没打开文档：不录，也不退出
+    world.0.lock().unwrap().window = Some(TargetWindow { handle: 21, process: "Photoshop.exe".into(), title: "Adobe Photoshop 2027".into() });
+    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 300 };
+    let (svc, _handle) = Service::new(cfg, opts, Arc::new(store), world.clone(), world.clone());
+    let svc_thread = std::thread::spawn(move || svc.run());
+    std::thread::sleep(Duration::from_millis(1600));
+    assert!(!svc_thread.is_finished(), "PS 还开着，不该退出");
+
+    // PS 关了：约 1 秒后自己退出
+    world.0.lock().unwrap().window = None;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !svc_thread.is_finished() {
+        assert!(Instant::now() < deadline, "软件都关了还没退出");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    svc_thread.join().unwrap();
 }

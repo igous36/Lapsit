@@ -12,6 +12,7 @@ pub mod config;
 pub mod ipc;
 pub mod log;
 pub mod platform;
+pub mod plugin;
 pub mod service;
 pub mod sink;
 pub mod writer;
