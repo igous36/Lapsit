@@ -57,6 +57,12 @@ Photoshop 不是用 Creative Cloud 装的话，上面两种都会失败（找不
 开发时也可以在 PS 的“首选项 → 增效工具”里打开开发者模式，用 UXP Developer Tool 直接加载 `ps-plugin` 文件夹。
 装好后重启 PS，菜单“增效工具 → Lapsit”能打开状态面板，显示是否连上录制服务、是否在录。录制服务的日志里会有“PS 插件连上了”。
 
+录制服务不用常驻：PS 启动时插件连不上它，就自己把它拉起来（第一次 PS 会弹确认框，可以选记住）；
+绑定的软件都关掉 2 分钟后它自己退出（`config.json` 里的 `exit_after_idle_secs`，0 表示一直运行）。
+插件从安装脚本写的 `recorder.json` 知道 exe 在哪（默认是仓库里的 `target\release\lapsit-recorder.exe`，
+可以用 `install-sideload.ps1 -Recorder <路径>` 指定）；录制服务每次连上也会把自己的位置告诉插件。
+拒绝了确认框也没关系，面板上有“启动录制服务”按钮。
+
 设置在 `%LOCALAPPDATA%\Artikit\Lapsit\config.json`：帧仓库位置 `store_dir`、绑定的软件和画布区域 `bindings[].crop`
 （相对窗口的 0–1 坐标，不设就录整个窗口）、空闲多久暂停、黑名单应用、插件 `plugin.enabled` / `plugin.max_edge`（插件取图的长边上限，默认 3072）等。
 

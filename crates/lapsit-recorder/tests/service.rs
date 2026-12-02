@@ -243,3 +243,27 @@ fn untitled_documents_are_per_window() {
     svc_thread.join().unwrap();
     assert_eq!(store.artworks().unwrap().len(), 3);
 }
+
+#[test]
+fn exits_after_apps_are_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = Store::open(dir.path().join("store")).unwrap();
+    let cfg = Config { exit_after_idle_secs: 1, ..Config::default() };
+    let world = Fake::default();
+    // PS 开着，但还没打开文档：不录，也不退出
+    world.0.lock().unwrap().window = Some(TargetWindow { handle: 21, process: "Photoshop.exe".into(), title: "Adobe Photoshop 2027".into() });
+    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 300 };
+    let (svc, _handle) = Service::new(cfg, opts, Arc::new(store), world.clone(), world.clone());
+    let svc_thread = std::thread::spawn(move || svc.run());
+    std::thread::sleep(Duration::from_millis(1600));
+    assert!(!svc_thread.is_finished(), "PS 还开着，不该退出");
+
+    // PS 关了：约 1 秒后自己退出
+    world.0.lock().unwrap().window = None;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !svc_thread.is_finished() {
+        assert!(Instant::now() < deadline, "软件都关了还没退出");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    svc_thread.join().unwrap();
+}

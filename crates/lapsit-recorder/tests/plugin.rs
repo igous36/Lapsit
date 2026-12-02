@@ -98,6 +98,8 @@ fn plugin_source_takes_over_and_falls_back() {
     let mut ws = connect(port);
     let config = expect_msg(&mut ws, "设置", |v| v["type"] == "config");
     assert_eq!(config["max_edge"], 2560);
+    // 插件记下录制服务的位置，下次 PS 启动时用它拉起录制服务
+    assert_eq!(config["recorder_path"].as_str().map(std::path::PathBuf::from), std::env::current_exe().ok());
     expect_msg(&mut ws, "不取图", is_state(false));
     ws.send(Message::text(r#"{"type":"hello","ps_version":"27.0.0","plugin_version":"0.1.0"}"#)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);

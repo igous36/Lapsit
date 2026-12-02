@@ -7,8 +7,10 @@
 //!
 //! - 插件 → 服务：`{"type":"hello","ps_version":"..","plugin_version":".."}`，
 //!   `{"type":"frame","width":w,"height":h,"components":3|4,"doc_id":1,"doc_title":".."}` + 像素（RGB 或 RGBA，逐行紧排）
-//! - 服务 → 插件：`{"type":"config","min_interval_ms":2000,"max_edge":3072}`，
+//! - 服务 → 插件：`{"type":"config","min_interval_ms":2000,"max_edge":3072,"recorder_path":"C:\\..\\lapsit-recorder.exe"}`，
 //!   `{"type":"state","capturing":true}`（只有在录、没暂停时才取图，省 PS 的时间）
+//!
+//! `recorder_path` 是录制服务自己的位置，插件记下来，下次 PS 启动时连不上就用它把录制服务拉起来。
 
 use crate::capture::{CaptureBackend, CaptureSession};
 use crate::platform::TargetWindow;
@@ -73,8 +75,15 @@ struct FrameHeader {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ToPlugin {
-    Config { min_interval_ms: u64, max_edge: u32 },
-    State { capturing: bool },
+    Config {
+        min_interval_ms: u64,
+        max_edge: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        recorder_path: Option<String>,
+    },
+    State {
+        capturing: bool,
+    },
 }
 
 #[derive(Default)]
@@ -193,7 +202,8 @@ fn handle(stream: TcpStream, hub: &PluginHub, wire: Wire) -> anyhow::Result<()> 
 }
 
 fn serve_conn(ws: &mut tungstenite::WebSocket<TcpStream>, hub: &PluginHub, id: u64, wire: Wire) -> anyhow::Result<()> {
-    send(ws, &ToPlugin::Config { min_interval_ms: wire.min_interval_ms, max_edge: wire.max_edge })?;
+    let recorder_path = std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned());
+    send(ws, &ToPlugin::Config { min_interval_ms: wire.min_interval_ms, max_edge: wire.max_edge, recorder_path })?;
     let mut told: Option<bool> = None;
     let mut header: Option<FrameHeader> = None;
     loop {

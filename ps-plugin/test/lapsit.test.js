@@ -27,6 +27,12 @@ function harness() {
       this.readyState = 3;
       this.onclose();
     }
+    // 连不上（录制服务没在运行）
+    fail() {
+      this.readyState = 3;
+      this.onerror();
+      this.onclose();
+    }
     json() {
       return this.sent.filter((d) => typeof d === "string").map((d) => JSON.parse(d));
     }
@@ -36,6 +42,9 @@ function harness() {
   }
   const doc = { id: 7, title: "sky.psd", width: 4000, height: 2000, historyId: 1 };
   const grabs = [];
+  const launches = [];
+  const remembered = [];
+  let launchResult = "";
   let failNext = 0;
   const env = {
     WebSocket: FakeWs,
@@ -54,6 +63,11 @@ function harness() {
     },
     psVersion: "27.0.0",
     pluginVersion: "0.1.0",
+    launchRecorder: async () => {
+      launches.push(clock.t);
+      return launchResult;
+    },
+    rememberRecorderPath: (p) => remembered.push(p),
   };
   // 往前拨时钟，到点的定时器依次执行，并等异步的取图跑完
   async function advance(ms) {
@@ -70,7 +84,18 @@ function harness() {
     }
     clock.t = end;
   }
-  return { env, clock, sockets, doc, grabs, advance, failNext: (n) => (failNext = n) };
+  return {
+    env,
+    clock,
+    sockets,
+    doc,
+    grabs,
+    advance,
+    launches,
+    remembered,
+    failNext: (n) => (failNext = n),
+    launchResult: (r) => (launchResult = r),
+  };
 }
 
 test("连上后打招呼，不在录时不取图", async () => {
@@ -174,4 +199,70 @@ test("读画布时取整层缩略图，不让 PS 缩到任意尺寸", () => {
   assert.deepStrictEqual(pyramidSize(4000, 12001, 3072), { width: 1000, height: 3001 });
   assert.deepStrictEqual(pyramidSize(20000, 20000, 2560), { width: 2500, height: 2500 });
   assert.strictEqual(pyramidSize(6000, 4000, 0), null);
+});
+
+test("连不上时把录制服务拉起来，连上之前不重复拉", async () => {
+  const h = harness();
+  const l = createLapsit(h.env);
+  l.start();
+  h.sockets[0].fail();
+  await h.advance(0);
+  assert.strictEqual(h.launches.length, 1);
+  assert.strictEqual(l.status().launching, true);
+  // 录制服务还在启动，重连又失败了：不再拉
+  await h.advance(900);
+  h.sockets[h.sockets.length - 1].fail();
+  await h.advance(5000);
+  for (const s of h.sockets) if (s.readyState === 0) s.fail();
+  assert.strictEqual(h.launches.length, 1);
+  // 连上了
+  await h.advance(20000);
+  const ws = h.sockets[h.sockets.length - 1];
+  ws.open();
+  assert.strictEqual(l.status().connected, true);
+  assert.strictEqual(l.status().launching, false);
+  // 同一时刻只有一个连接
+  assert.strictEqual(h.sockets.filter((s) => s.readyState === 0 || s.readyState === 1).length, 1);
+
+  // 之后录制服务崩了：再拉一次
+  ws.fail();
+  await h.advance(0);
+  assert.strictEqual(h.launches.length, 1, "连上过的连接断开不算启动失败");
+  await h.advance(2100);
+  h.sockets[h.sockets.length - 1].fail();
+  await h.advance(0);
+  assert.strictEqual(h.launches.length, 2);
+});
+
+test("用户拒绝启动后不再自动拉，面板上可以手动再试", async () => {
+  const h = harness();
+  h.launchResult("用户拒绝");
+  const l = createLapsit(h.env);
+  l.start();
+  h.sockets[0].fail();
+  await h.advance(0);
+  assert.strictEqual(h.launches.length, 1);
+  assert.match(l.status().error, /启动录制服务失败：用户拒绝/);
+  assert.strictEqual(l.status().launching, false);
+  await h.advance(2100);
+  h.sockets[h.sockets.length - 1].fail();
+  await h.advance(0);
+  assert.strictEqual(h.launches.length, 1);
+
+  h.launchResult("");
+  l.launchRecorder();
+  await h.advance(0);
+  assert.strictEqual(h.launches.length, 2);
+  assert.strictEqual(l.status().error, "");
+});
+
+test("记下录制服务的位置", async () => {
+  const h = harness();
+  const l = createLapsit(h.env);
+  l.start();
+  h.sockets[0].open();
+  h.sockets[0].msg({ type: "config", min_interval_ms: 2000, max_edge: 3072, recorder_path: "D:\\code\\lapsit-recorder.exe" });
+  await h.advance(0);
+  assert.deepStrictEqual(h.remembered, ["D:\\code\\lapsit-recorder.exe"]);
+  assert.strictEqual(h.launches.length, 0);
 });

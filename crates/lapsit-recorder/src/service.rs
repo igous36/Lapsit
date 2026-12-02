@@ -98,6 +98,8 @@ pub struct Service<P: Platform, C: CaptureBackend> {
     title_pending: Option<(String, u64)>,
     /// 标题没稳定时送来的最新画面，定下来以后再交给变化门。
     held: Option<(Frame, u64)>,
+    /// 上一次看到绑定的软件在运行的时间，太久没看到就退出（见 `exit_after_idle_secs`）。
+    last_app_seen_ms: u64,
 }
 
 enum Flow {
@@ -137,6 +139,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             last_auto_error: None,
             title_pending: None,
             held: None,
+            last_app_seen_ms: now_ms(),
         };
         (svc, ServiceHandle { requests: req_tx, events })
     }
@@ -156,7 +159,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
                     }
                     Err(_) => break,
                 },
-                recv(ticker) -> _ => self.on_tick(now_ms()),
+                recv(ticker) -> _ => if let Flow::Exit = self.on_tick(now_ms()) { break; },
             }
         }
         self.stop_recording(now_ms(), false);
@@ -234,14 +237,28 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         }
     }
 
-    fn on_tick(&mut self, now: u64) {
+    fn on_tick(&mut self, now: u64) -> Flow {
         if self.rec.is_none() {
             if now.saturating_sub(self.last_auto_ms) >= self.opts.auto_start_every_ms {
                 self.last_auto_ms = now;
+                if self.cfg.bindings.iter().any(|b| self.platform.find_window(&b.process).is_some()) {
+                    self.last_app_seen_ms = now;
+                }
                 self.try_auto_start(now);
             }
-            return;
+            let idle_ms = self.cfg.exit_after_idle_secs.saturating_mul(1000);
+            if self.rec.is_none() && idle_ms > 0 && now.saturating_sub(self.last_app_seen_ms) >= idle_ms {
+                crate::log!("绑定的软件已经 {} 秒没在运行，录制服务退出", self.cfg.exit_after_idle_secs);
+                return Flow::Exit;
+            }
+            return Flow::Continue;
         }
+        self.last_app_seen_ms = now;
+        self.tick_recording(now);
+        Flow::Continue
+    }
+
+    fn tick_recording(&mut self, now: u64) {
 
         // 窗口还在吗，标题变没变
         let (handle, process, old_title, old_key) = {
