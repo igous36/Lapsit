@@ -190,11 +190,18 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         } => {
             let store = open_store(&data_dir)?;
             let arts = store.artworks()?;
-            let art = arts
-                .iter()
-                .find(|a| a.id == artwork)
-                .or_else(|| arts.iter().find(|a| a.name.eq_ignore_ascii_case(&artwork)))
-                .with_context(|| format!("没有作品 {artwork}"))?;
+            let by_name: Vec<_> = arts.iter().filter(|a| a.name.eq_ignore_ascii_case(&artwork)).collect();
+            let art = match arts.iter().find(|a| a.id == artwork) {
+                Some(a) => a,
+                None => match by_name.as_slice() {
+                    [a] => *a,
+                    [] => bail!("没有作品 {artwork}"),
+                    _ => {
+                        let ids: Vec<&str> = by_name.iter().map(|a| a.id.as_str()).collect();
+                        bail!("有 {} 张作品叫 {artwork}，请用 id：{}", ids.len(), ids.join("、"))
+                    }
+                },
+            };
             let aspect = Aspect::parse(&aspect).with_context(|| format!("不认识的画幅 {aspect}"))?;
             let gif = out.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"));
             let opts = ExportOptions {
