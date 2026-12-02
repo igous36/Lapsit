@@ -47,6 +47,38 @@ async function grabPixels(doc, maxEdge) {
   return out;
 }
 
+// 录制服务 exe 的位置：录制服务每次连上都会告诉插件，存在插件的数据目录；
+// 第一次还没连上过时，用安装脚本写在插件目录里的 recorder.json
+const RECORDER_FILE = "recorder.json";
+
+async function readRecorderPath() {
+  const fs = uxp.storage.localFileSystem;
+  for (const getFolder of [() => fs.getDataFolder(), () => fs.getPluginFolder()]) {
+    try {
+      const folder = await getFolder();
+      const entry = await folder.getEntry(RECORDER_FILE);
+      const saved = JSON.parse(await entry.read());
+      if (saved && saved.path) return saved.path;
+    } catch (e) {
+      // 没有这个文件，看下一个
+    }
+  }
+  return null;
+}
+
+async function rememberRecorderPath(path) {
+  const folder = await uxp.storage.localFileSystem.getDataFolder();
+  const file = await folder.createFile(RECORDER_FILE, { overwrite: true });
+  await file.write(JSON.stringify({ path }));
+}
+
+// PS 第一次会弹系统确认框，用户可以选择记住
+async function launchRecorder() {
+  const path = await readRecorderPath();
+  if (!path) return "不知道录制服务装在哪里，请手动运行一次 lapsit-recorder.exe";
+  return await uxp.shell.openPath(path, "启动 Lapsit 录制服务，在后台录制延时视频。Photoshop 关闭后它会自动退出。");
+}
+
 function render(s) {
   const set = (id, text, cls) => {
     const el = document.getElementById(id);
@@ -55,7 +87,10 @@ function render(s) {
     if (cls !== undefined) el.className = cls;
   };
   set("conn", s.connected ? "已连接录制服务" : "未连接录制服务", s.connected ? "ok" : "muted");
-  set("state", !s.connected ? "未连接时不读取画布。" : s.capturing ? "录制中" : "待机（未录制或已暂停）", s.capturing ? "rec" : "muted");
+  const idle = s.launching ? "正在启动录制服务…" : "未连接时不读取画布。";
+  set("state", !s.connected ? idle : s.capturing ? "录制中" : "待机（未录制或已暂停）", s.capturing ? "rec" : "muted");
+  const button = document.getElementById("launch");
+  if (button) button.style.display = s.connected || s.launching ? "none" : "";
   set("stats", s.sent > 0 ? `已发送 ${s.sent} 帧，上一次读取耗时 ${s.lastMs} ms` : "");
   set("error", s.error || "");
 }
@@ -71,7 +106,15 @@ const lapsit = createLapsit({
   psVersion: (uxp.host && uxp.host.version) || "",
   pluginVersion: PLUGIN_VERSION,
   onStatus: render,
+  launchRecorder,
+  rememberRecorderPath,
 });
+
+try {
+  document.getElementById("launch").addEventListener("click", () => lapsit.launchRecorder());
+} catch (e) {
+  // 面板还没加载时没有按钮
+}
 
 try {
   action.addNotificationListener(["historyStateChanged"], () => lapsit.onEdit());

@@ -1,4 +1,4 @@
-// Lapsit 插件的核心逻辑：连录制服务、决定什么时候取图、把画布发过去。
+// Lapsit 插件的核心逻辑：连录制服务（连不上就把它拉起来）、决定什么时候取图、把画布发过去。
 // 不直接碰 Photoshop，PS 相关的部分从 env 传进来（见 index.js），这样能在 Node 里测。
 
 const OPEN = 1;
@@ -28,6 +28,8 @@ function pyramidSize(width, height, maxEdge) {
  * @param {string} env.psVersion
  * @param {string} env.pluginVersion
  * @param {(status:object) => void} [env.onStatus]
+ * @param {() => Promise<string>} [env.launchRecorder]  启动录制服务；成功返回 ""，否则返回原因
+ * @param {(path:string) => any} [env.rememberRecorderPath]  记下录制服务 exe 的位置，下次用它启动
  */
 function createLapsit(env) {
   let ws = null;
@@ -40,12 +42,41 @@ function createLapsit(env) {
   let dirty = false;
   let retriesLeft = 2;
   let lastKey = null;
-  const status = { connected: false, capturing: false, sent: 0, lastMs: 0, error: "" };
+  // 连不上时自动拉起录制服务：拉起后在连上之前不再拉；启动失败或用户拒绝后不再自动拉，等面板上手动点
+  let launchPending = false;
+  let launchBlocked = false;
+  const status = { connected: false, capturing: false, sent: 0, lastMs: 0, error: "", launching: false };
 
   function report() {
     status.connected = !!ws && ws.readyState === OPEN;
     status.capturing = capturing;
+    status.launching = launchPending;
     if (env.onStatus) env.onStatus({ ...status });
+  }
+
+  async function launch() {
+    launchPending = true;
+    report();
+    let err;
+    try {
+      err = await env.launchRecorder();
+    } catch (e) {
+      err = (e && e.message) || String(e);
+    }
+    if (err) {
+      launchPending = false;
+      launchBlocked = true;
+      status.error = `启动录制服务失败：${err}`;
+    } else {
+      status.error = "";
+      retryMs = 2000;
+      env.setTimeout(connect, 800);
+    }
+    report();
+  }
+
+  function connectFailed() {
+    if (env.launchRecorder && !launchPending && !launchBlocked) launch();
   }
 
   function sendJson(obj) {
@@ -53,6 +84,7 @@ function createLapsit(env) {
   }
 
   function connect() {
+    if (ws) return; // 正在连或已经连上（重试和启动后的连接可能撞在一起）
     let sock;
     try {
       sock = new env.WebSocket(env.url);
@@ -60,12 +92,17 @@ function createLapsit(env) {
       status.error = `连接失败：${(e && e.message) || e}`;
       report();
       retry();
+      connectFailed();
       return;
     }
     ws = sock;
+    let opened = false;
     sock.binaryType = "arraybuffer";
     sock.onopen = () => {
+      opened = true;
       retryMs = 2000;
+      launchPending = false;
+      launchBlocked = false;
       status.error = "";
       sendJson({ type: "hello", ps_version: env.psVersion, plugin_version: env.pluginVersion });
       report();
@@ -79,6 +116,11 @@ function createLapsit(env) {
       }
       if (m.type === "config") {
         config = { ...config, ...m };
+        if (m.recorder_path && env.rememberRecorderPath) {
+          Promise.resolve()
+            .then(() => env.rememberRecorderPath(m.recorder_path))
+            .catch(() => {});
+        }
       } else if (m.type === "state") {
         const was = capturing;
         capturing = !!m.capturing;
@@ -96,6 +138,8 @@ function createLapsit(env) {
       capturing = false;
       report();
       retry();
+      // 没连上过：录制服务多半没在运行（PS 刚启动，或者它崩了）
+      if (!opened) connectFailed();
     };
     sock.onerror = () => {};
   }
@@ -188,6 +232,12 @@ function createLapsit(env) {
     /** PS 的历史记录变了（画了一笔、撤销等）。 */
     onEdit() {
       markDirty();
+    },
+    /** 面板上手动点“启动录制服务”。 */
+    launchRecorder() {
+      if (!env.launchRecorder || launchPending || (ws && ws.readyState === OPEN)) return;
+      launchBlocked = false;
+      launch();
     },
     status() {
       return { ...status };

@@ -77,6 +77,12 @@ executeAsModal + imaging.getPixels：整张画布的合成图，sRGB 8 位，按
 取图尺寸按 PS 的缩略层级算：长宽逐次减半，取不超过 `plugin.max_edge`（默认 3072）的最大一层。正好是一层时 PS 直接给缓存好的平滑缩略图；
 给任意尺寸（比如长边 2560）时 PS 从相邻层再缩放，实测笔画边缘有锯齿。6000×4000 的文档取到的是 3000×2000。
 
+录制服务跟着 PS 走：插件加载时连不上（PS 刚启动，或者录制服务崩了），就用 `uxp.shell.openPath` 启动 lapsit-recorder.exe。
+这需要 manifest 里的 `launchProcess` 权限（只放行 `.exe`），PS 会弹系统确认框，用户可以选记住。拉起后连上之前不再拉；
+启动失败或用户拒绝后不再自动拉，面板上有按钮手动启动。exe 的位置先看插件数据目录里的 `recorder.json`（录制服务每次连上时在 config 消息里
+带上自己的路径，插件存下来），没有就看安装脚本写在插件目录里的那份。录制服务这边，绑定的软件都不在运行满 `exit_after_idle_secs`
+（默认 120 秒）就退出。以后录 SAI、CSP 这些没有插件的软件时，要靠 Artikit 启动器或开机自启来拉起它。
+
 manifest 的网络权限写的是 `"domains": "all"`：写成 `ws://127.0.0.1:47810` 时 PS 2027 报 “Manifest entry not found”，拒绝连接。
 插件实际只连本机的录制服务。
 
