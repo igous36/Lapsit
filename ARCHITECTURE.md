@@ -5,17 +5,34 @@
 
 ## 整体
 
-Cargo 工作区，三个 crate：
+Cargo 工作区，三个 crate，加上桌面应用和 PS 插件：
 
 ```
 crates/
   lapsit-core/       平台无关，全部有单测：帧、变化门、录制状态、帧仓库、导出计划、ffmpeg、IPC 消息
   lapsit-recorder/   录制服务（独立后台进程）：窗口捕获、主循环、写入线程、本地 IPC
   lapsit-cli/        命令行 `lapsit`：控制录制服务、列作品、导出
+app/                 Lapsit 桌面应用（Tauri 2 + 原生 TypeScript，和 Peekit 一样）
+  src/               界面：录制、作品库、作品详情和导出、设置
+  src-tauri/         后端，单独的 Cargo 工作区（不在根工作区里），依赖 lapsit-core
 ps-plugin/           Photoshop UXP 插件：直接读画布，发给录制服务
 ```
 
-以后的界面放在 Artikit 启动器里（Tauri 2 + 原生 TypeScript，和 Peekit 一样），通过同一套 IPC 控制录制服务，导出直接调 `lapsit-core`。
+### 桌面应用
+
+应用是录制服务的遥控器加作品库，不参与录制：
+
+- 录制状态和控制：连录制服务的 IPC，订阅 `state`、`frame_saved`、`session_closed` 事件；连不上时每 1.5 秒重试。
+  “启动录制服务”用分离进程拉起随应用安装的 `lapsit-recorder.exe`（Tauri sidecar），应用关掉后录制服务照常运行。
+- 作品库：只读打开帧仓库（`lapsit-core::store`），缩略图和帧通过 Tauri 的 asset 协议直接读文件。
+  重命名、合并、删除作品直接改仓库；正在录的会话不能删或合并。
+- 导出：在应用进程里调 `lapsit-core` 的导出（可取消），ffmpeg 按顺序找：设置里指定的、应用下载的、系统 PATH 上的。
+  应用里可以一键下载 ffmpeg（固定版本，校验 sha256，只解出 ffmpeg.exe 和 LICENSE）。
+- 设置：改的是录制服务的 `config.json`；录制服务空闲时自动重启生效，正在录时等这段结束再重启。
+  开机启动写 HKCU Run；PS 插件安装用 UAC 提权跑 `ps-plugin/install-sideload.ps1`。
+- Artikit：启动时在 `%APPDATA%\Artikit\apps\lapsit.json` 登记自己；录制服务往 `status/lapsit.json` 写磁贴状态。
+  没装 Artikit 也完整可用。带 `--pause`、`--resume`、`--stop`、`--start` 启动时直接转给录制服务，不开界面。
+- 自动更新：见下面“自动更新和发版”。
 
 录制服务是单独的进程，不跟启动器一起：启动器关掉、更新或崩溃时照常录。它只做采集和写盘，功能少、改动少，所以稳定。
 导出不在录制服务里做，ffmpeg 只在导出时启动。
@@ -141,6 +158,28 @@ store/
    libx264 限 4 个线程、前瞻 10 帧，滤镜也限 4 个线程：默认按核数开线程，3000×2000 时 ffmpeg 要占 1.5 GB 左右，
    开着 PS 时实测申请内存失败；限制后测得约 0.9 GB。
 8. 输出用 `-t` 截到计划的片长：清单末尾重复了最后一帧，ffmpeg 6 需要它才算上最后一帧的时长，7 以后会把它也算进片长。
+
+## 自动更新和发版
+
+和 Peekit 同一套：`tauri-plugin-updater`（系统 TLS），`app/src/updater.ts` 是状态机（Tauri 的调用从外面传进来，方便单测），
+`app/src/update.ts` 接线。启动 5 秒后、之后每 12 小时读一次更新清单：正式版读
+`https://github.com/igous36/Lapsit/releases/latest/download/latest.json`，测试版先读 `releases/download/beta/latest.json`。
+地址和验签公钥写在 `app/src-tauri/tauri.conf.json`，前端改不了；公钥和 Peekit 的一样，两个应用共用一把私钥。
+有新版本时顶栏出现“更新到 x.y.z”、“设置”标签上亮蓝点，每个版本第一次发现时弹一次提示；用户点了才下载。
+
+Lapsit 比 Peekit 多一步：安装包里有 `lapsit-recorder.exe`，录制服务在运行时安装程序覆盖不了它。所以下载完、交给安装程序之前
+（`update.rs` 的 `update_prepare`）：取消正在进行的导出，在数据目录写 `updating.json`（记下录制服务之前在不在运行），
+再让录制服务退出（正在录的会话正常结束；界面上正在录时先确认）。安装期间 PS 插件连不上会重新拉起录制服务，
+所以录制服务启动时看到 5 分钟内的 `updating.json` 就直接退出（`config::update_in_progress`）。安装程序是 passive 模式，
+装完自动重新打开 Lapsit；新版启动时删掉标记，之前在运行就把录制服务拉起来。安装程序没起来（`update_abort`）也走同样的收尾。
+
+发版步骤（README 的“发版”）：
+
+1. 改 `app/package.json`、`app/src-tauri/Cargo.toml`、`app/src-tauri/tauri.conf.json` 里的版本号。
+2. `cd app && npm run release`：编发布版录制服务，签名打包，生成 `src-tauri/target/release/bundle/latest.json`。
+3. 把 NSIS 安装包和 `latest.json` 传到 GitHub Release，设为 Latest；同一个 `latest.json` 用 `--clobber` 再传到 `beta` 这个预发布 Release。
+
+更新自测：用旧版本带 `LAPSIT_UPDATE_PROBE=check|download|install` 启动，每一步打到终端（前缀“[更新自测]”）。
 
 ## IPC
 

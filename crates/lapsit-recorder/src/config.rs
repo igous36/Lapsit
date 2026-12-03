@@ -77,6 +77,23 @@ pub fn default_data_dir() -> PathBuf {
     dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("Artikit").join("Lapsit")
 }
 
+/// 应用装更新时在数据目录留的标记文件。安装程序要覆盖 lapsit-recorder.exe，
+/// 这期间 PS 插件连不上录制服务会去重新拉起它，把文件占住。所以录制服务启动时看到较新的标记就直接退出，
+/// 装完新版应用启动时删掉标记、按需重新拉起录制服务。
+pub const UPDATING_MARKER: &str = "updating.json";
+
+/// 标记多久以内算数（安装失败、应用没重新打开时，过了这段时间录制服务照常启动）
+pub const UPDATING_MARKER_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// 应用正在装更新：标记存在且没过期
+pub fn update_in_progress(data_dir: &Path) -> bool {
+    std::fs::metadata(data_dir.join(UPDATING_MARKER))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < UPDATING_MARKER_TTL)
+}
+
 impl Config {
     pub fn store_dir(&self, data_dir: &Path) -> PathBuf {
         self.store_dir.clone().unwrap_or_else(|| data_dir.join("store"))
@@ -104,6 +121,18 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_marker_blocks_start_until_it_expires() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!update_in_progress(dir.path()));
+        let marker = dir.path().join(UPDATING_MARKER);
+        std::fs::write(&marker, "{}").unwrap();
+        assert!(update_in_progress(dir.path()));
+        let old = std::time::SystemTime::now() - UPDATING_MARKER_TTL - std::time::Duration::from_secs(1);
+        std::fs::File::options().write(true).open(&marker).unwrap().set_modified(old).unwrap();
+        assert!(!update_in_progress(dir.path()));
+    }
 
     #[test]
     fn writes_defaults_and_reads_partial() {

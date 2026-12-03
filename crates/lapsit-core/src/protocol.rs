@@ -41,6 +41,12 @@ pub struct Status {
     pub app: Option<String>,
     pub artwork: Option<ArtworkRef>,
     pub session_id: Option<String>,
+    /// 画面来源：`window`（窗口捕获）、`ps-plugin`（PS 插件读的画布）。旧版录制服务没有这个字段。
+    #[serde(default)]
+    pub source: Option<String>,
+    /// 这次会话的开始时间（Unix 毫秒）。
+    #[serde(default)]
+    pub session_started_ms: Option<u64>,
     /// 这次会话收下的帧数。
     pub frames: u64,
     /// 这次会话的活跃时长。
@@ -87,6 +93,8 @@ mod tests {
             app: Some("Photoshop.exe".into()),
             artwork: None,
             session_id: None,
+            source: None,
+            session_started_ms: None,
             frames: 3,
             active_ms: 10,
             store_dir: "C:/x".into(),
