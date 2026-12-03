@@ -267,3 +267,46 @@ fn exits_after_apps_are_closed() {
     }
     svc_thread.join().unwrap();
 }
+
+#[test]
+fn merged_artwork_keeps_recording_into_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = Store::open(dir.path().join("store")).unwrap();
+    // 先在仓库里造两张画，再把 moon 并进 sky（界面里“合并作品”做的事）
+    let sky = store.find_or_create_artwork("Photoshop.exe", "sky.psd", "sky.psd", 0).unwrap();
+    let moon = store.find_or_create_artwork("Photoshop.exe", "moon.psd", "moon.psd", 0).unwrap();
+    store.begin_session(&moon.id, "window", 1).unwrap().close(2, 1, vec![]).unwrap();
+    store.merge_artworks(&moon.id, &sky.id).unwrap();
+    let store = Arc::new(store);
+    let mut cfg = Config::default();
+    cfg.gate.min_interval_ms = 60;
+
+    let world = Fake::default();
+    {
+        let mut w = world.0.lock().unwrap();
+        w.window = Some(TargetWindow { handle: 9, process: "Photoshop.exe".into(), title: "moon.psd @ 50% (RGB/8)".into() });
+        w.presence = Presence { input_idle_ms: 0, target_foreground: true, blocked_foreground: false };
+    }
+    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 300 };
+    let (svc, handle) = Service::new(cfg, opts, store.clone(), world.clone(), world.clone());
+    let name = format!("lapsit-test-merge-{}.sock", std::process::id());
+    ipc::serve(&name, handle).unwrap();
+    let svc_thread = std::thread::spawn(move || svc.run());
+    let mut c = Client::connect(&name).unwrap();
+
+    let s = wait_for(&mut c, "自动开录", |s| s.state == RecState::Recording);
+    assert_eq!(s.artwork.as_ref().unwrap().id, sky.id, "录到合并后的作品");
+    assert_eq!(s.source.as_deref(), Some("window"));
+    assert!(s.session_started_ms.is_some());
+    let session = s.session_id.clone();
+    // 缩放比例变了还是同一张，不另起会话
+    world.0.lock().unwrap().window.as_mut().unwrap().title = "moon.psd @ 25% (RGB/8)".into();
+    std::thread::sleep(Duration::from_millis(500));
+    let s = wait_for(&mut c, "状态", |_| true);
+    assert_eq!(s.session_id, session);
+    assert_eq!(s.state, RecState::Recording);
+
+    c.request(&Request::Shutdown).unwrap();
+    svc_thread.join().unwrap();
+    assert_eq!(store.sessions(&sky.id).unwrap().len(), 2);
+}

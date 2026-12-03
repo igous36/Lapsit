@@ -124,3 +124,32 @@ fn bad_encoder_falls_back() {
     assert!(out.exists());
     eprintln!("用了 {used:?}");
 }
+
+#[test]
+fn cancel_stops_and_cleans_up() {
+    let Some(ff) = ffmpeg::locate(&[]) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let img = dir.path().join("a.jpg");
+    std::fs::write(&img, Frame::solid(640, 480, PixelFormat::Rgba8, [9, 90, 9, 255]).encode_jpeg(90).unwrap()).unwrap();
+    // 很长的片子，取消前一定还没导完
+    let p = lapsit_core::plan::RenderPlan {
+        frames: vec![lapsit_core::plan::PlannedFrame { path: img, duration_secs: 600.0 }],
+        out_width: 640,
+        out_height: 480,
+        fps: 30,
+        fill: Fill::Blur,
+        total_secs: 600.0,
+    };
+    let out = dir.path().join("o.mp4");
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let started = std::time::Instant::now();
+    let r = ffmpeg::export_cancellable(&ff, &p, &out, &[Encoder::X264], &cancel, |v| {
+        if v > 0.0 {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
+    assert!(matches!(r, Err(ffmpeg::FfmpegError::Cancelled)), "{r:?}");
+    assert!(started.elapsed().as_secs() < 30);
+    assert!(!out.exists(), "取消后不留半个文件");
+    assert!(!out.with_extension("lapsit-concat.txt").exists());
+}

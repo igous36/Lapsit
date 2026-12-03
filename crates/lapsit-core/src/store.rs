@@ -29,6 +29,8 @@ pub enum StoreError {
     NoArtwork(String),
     #[error("帧仓库 {0} 正被另一个录制服务使用")]
     Locked(PathBuf),
+    #[error("{0}")]
+    Invalid(String),
 }
 
 type Result<T> = std::result::Result<T, StoreError>;
@@ -46,6 +48,10 @@ pub struct ArtworkMeta {
     /// 认作品用的键，同一张画每次都一样。
     pub key: String,
     pub created_ms: u64,
+    /// 已合并到另一张作品（见 [`Store::merge_artworks`]）。目录里只留这个文件，
+    /// 以后再录到同一个键时，录制服务直接接到合并后的作品上。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_into: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -213,7 +219,10 @@ impl Store {
             let entry = entry.map_err(io_err(&dir))?;
             let meta = entry.path().join("artwork.json");
             if meta.exists() {
-                out.push(read_json::<ArtworkMeta>(&meta)?);
+                let a = read_json::<ArtworkMeta>(&meta)?;
+                if a.merged_into.is_none() {
+                    out.push(a);
+                }
             }
         }
         out.sort_by_key(|a| a.created_ms);
@@ -234,12 +243,120 @@ impl Store {
         let dir = self.artwork_dir(&id);
         let path = dir.join("artwork.json");
         if path.exists() {
-            return read_json(&path);
+            return self.resolve(read_json(&path)?);
         }
         fs::create_dir_all(dir.join("sessions")).map_err(io_err(&dir))?;
-        let meta = ArtworkMeta { id, name: name.to_string(), app: app.to_string(), key: key.to_string(), created_ms: now_ms };
+        let meta = ArtworkMeta { id, name: name.to_string(), app: app.to_string(), key: key.to_string(), created_ms: now_ms, merged_into: None };
         write_json_atomic(&path, &meta)?;
         Ok(meta)
+    }
+
+    /// 顺着 `merged_into` 找到最终的作品（最多跟 8 层，防止手改出环）。
+    fn resolve(&self, mut meta: ArtworkMeta) -> Result<ArtworkMeta> {
+        for _ in 0..8 {
+            let Some(next) = meta.merged_into.clone() else { return Ok(meta) };
+            let path = self.artwork_dir(&next).join("artwork.json");
+            if !path.exists() {
+                // 合并目标被删了：当成新作品重新开始
+                meta.merged_into = None;
+                write_json_atomic(&self.artwork_dir(&meta.id).join("artwork.json"), &meta)?;
+                fs::create_dir_all(self.artwork_dir(&meta.id).join("sessions")).map_err(io_err(&path))?;
+                return Ok(meta);
+            }
+            meta = read_json(&path)?;
+        }
+        Err(StoreError::Invalid(format!("作品 {} 的合并关系有环", meta.id)))
+    }
+
+    fn check_id(id: &str) -> Result<()> {
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Err(StoreError::Invalid(format!("不合法的 id：{id}")));
+        }
+        Ok(())
+    }
+
+    /// 改作品的显示名。认作品用的键不变，以后录到同一张画还是这个作品。
+    pub fn rename_artwork(&self, id: &str, name: &str) -> Result<ArtworkMeta> {
+        Self::check_id(id)?;
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 120 {
+            return Err(StoreError::Invalid("名称不能为空，最多 120 个字符".into()));
+        }
+        let mut meta = self.artwork(id)?;
+        meta.name = name.to_string();
+        write_json_atomic(&self.artwork_dir(id).join("artwork.json"), &meta)?;
+        Ok(meta)
+    }
+
+    /// 删除整个作品（所有会话和帧）。调用方要保证录制服务没在录它。
+    pub fn delete_artwork(&self, id: &str) -> Result<()> {
+        Self::check_id(id)?;
+        let dir = self.artwork_dir(id);
+        if !dir.join("artwork.json").exists() {
+            return Err(StoreError::NoArtwork(id.to_string()));
+        }
+        // 先删 artwork.json：删到一半失败时，剩下的目录不会再被当成作品列出来
+        fs::remove_file(dir.join("artwork.json")).map_err(io_err(&dir))?;
+        fs::remove_dir_all(&dir).map_err(io_err(&dir))
+    }
+
+    /// 删除作品里的一次会话。调用方要保证这次会话已经结束。
+    pub fn delete_session(&self, artwork_id: &str, session_id: &str) -> Result<()> {
+        Self::check_id(artwork_id)?;
+        Self::check_id(session_id)?;
+        let dir = self.session_dir(artwork_id, session_id);
+        let meta_path = dir.join("session.json");
+        if !meta_path.exists() {
+            return Err(StoreError::Invalid(format!("找不到会话 {session_id}")));
+        }
+        let meta: SessionMeta = read_json(&meta_path)?;
+        if !meta.closed {
+            return Err(StoreError::Invalid("这次会话还在录制中".into()));
+        }
+        fs::remove_file(&meta_path).map_err(io_err(&meta_path))?;
+        fs::remove_dir_all(&dir).map_err(io_err(&dir))
+    }
+
+    /// 把 `src` 的全部会话并进 `dst`，接成一条时间线（比如没保存的文档后来存成了文件，被认成了两张画）。
+    /// `src` 只留一个带 `merged_into` 的 artwork.json，以后再录到它的键时直接接到 `dst`。
+    /// 调用方要保证录制服务没在录 `src`。返回移过去的会话数。
+    pub fn merge_artworks(&self, src: &str, dst: &str) -> Result<usize> {
+        Self::check_id(src)?;
+        Self::check_id(dst)?;
+        if src == dst {
+            return Err(StoreError::Invalid("不能和自己合并".into()));
+        }
+        let mut src_meta = self.artwork(src)?;
+        let dst_meta = self.artwork(dst)?;
+        if src_meta.merged_into.is_some() || dst_meta.merged_into.is_some() {
+            return Err(StoreError::Invalid("作品已经合并过".into()));
+        }
+        let mut moved = 0;
+        for s in self.sessions(src)? {
+            if !s.closed {
+                return Err(StoreError::Invalid("作品还在录制中".into()));
+            }
+        }
+        for mut s in self.sessions(src)? {
+            let from = self.session_dir(src, &s.id);
+            // 两边可能有同一秒开始的会话：目标里重名就加后缀
+            let mut id = s.id.clone();
+            let mut n = 2;
+            while self.session_dir(dst, &id).exists() {
+                id = format!("{}-m{n}", s.id);
+                n += 1;
+            }
+            let to = self.session_dir(dst, &id);
+            fs::rename(&from, &to).map_err(io_err(&to))?;
+            s.id = id;
+            s.artwork_id = dst.to_string();
+            write_json_atomic(&to.join("session.json"), &s)?;
+            moved += 1;
+        }
+        src_meta.merged_into = Some(dst.to_string());
+        write_json_atomic(&self.artwork_dir(src).join("artwork.json"), &src_meta)?;
+        let _ = fs::remove_dir_all(self.artwork_dir(src).join("sessions"));
+        Ok(moved)
     }
 
     /// 开一次新的录制会话。
@@ -691,5 +808,49 @@ mod tests {
         let b = s.begin_session(&art.id, "window", 5_000).unwrap();
         assert_ne!(a.meta().id, b.meta().id);
         assert!(s.begin_session("nope", "window", 0).is_err());
+    }
+
+    #[test]
+    fn rename_delete_and_merge() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = Store::open(dir.path()).unwrap();
+        let untitled = s.find_or_create_artwork("ps", "untitled-1#7", "未标题-1", 0).unwrap();
+        let saved = s.find_or_create_artwork("ps", "sky.psd", "sky.psd", 0).unwrap();
+        let mut w = s.begin_session(&untitled.id, "ps-plugin", 1_000).unwrap();
+        add(&mut w, 1_000, 0);
+        add(&mut w, 2_000, 1_000);
+        w.close(2_000, 1_000, vec![]).unwrap();
+        let mut w = s.begin_session(&saved.id, "ps-plugin", 10_000).unwrap();
+        add(&mut w, 10_000, 0);
+        // 还在录的作品不能并出去
+        assert!(s.merge_artworks(&saved.id, &untitled.id).is_err());
+        w.close(10_000, 500, vec![]).unwrap();
+
+        assert_eq!(s.rename_artwork(&saved.id, "  天空  ").unwrap().name, "天空");
+        assert!(s.rename_artwork(&saved.id, " ").is_err());
+        assert!(s.rename_artwork("../x", "a").is_err());
+
+        assert_eq!(s.merge_artworks(&untitled.id, &saved.id).unwrap(), 1);
+        assert!(s.merge_artworks(&saved.id, &saved.id).is_err());
+        let arts = s.artworks().unwrap();
+        assert_eq!(arts.len(), 1);
+        assert_eq!(arts[0].name, "天空");
+        let frames = s.frames(&saved.id).unwrap();
+        assert_eq!(frames.iter().map(|f| f.t_ms).collect::<Vec<_>>(), vec![1_000, 2_000, 10_000]);
+        assert_eq!(frames.last().unwrap().active_ms, 1_000);
+        assert!(frames.iter().all(|f| f.path.exists()));
+        // 以后再录到没保存的那张，直接接到合并后的作品上
+        assert_eq!(s.find_or_create_artwork("ps", "untitled-1#7", "未标题-1", 99).unwrap().id, saved.id);
+
+        let sess = s.sessions(&saved.id).unwrap();
+        s.delete_session(&saved.id, &sess[0].id).unwrap();
+        assert_eq!(s.frames(&saved.id).unwrap().len(), 1);
+        s.delete_artwork(&saved.id).unwrap();
+        assert!(s.artworks().unwrap().is_empty());
+        // 合并目标删了，原来的键重新当新作品
+        let again = s.find_or_create_artwork("ps", "untitled-1#7", "未标题-1", 100).unwrap();
+        assert_eq!(again.id, untitled.id);
+        assert!(again.merged_into.is_none());
+        assert!(s.begin_session(&again.id, "window", 200).is_ok());
     }
 }

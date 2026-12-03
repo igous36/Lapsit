@@ -6,6 +6,8 @@ use crate::plan::{ffconcat, Fill, RenderPlan};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoder {
@@ -75,6 +77,8 @@ pub enum FfmpegError {
     Failed { encoder: &'static str, message: String },
     #[error("这个 ffmpeg 里没有能用的编码器")]
     NoEncoder,
+    #[error("已取消")]
+    Cancelled,
 }
 
 /// 解析 `ffmpeg -encoders` 的输出。
@@ -196,7 +200,19 @@ impl ProgressParser {
 }
 
 /// 跑一次 ffmpeg，边跑边回调进度。
-pub fn run(ffmpeg: &Path, args: &[String], total_secs: f64, encoder: Encoder, mut on_progress: impl FnMut(f32)) -> Result<(), FfmpegError> {
+pub fn run(ffmpeg: &Path, args: &[String], total_secs: f64, encoder: Encoder, on_progress: impl FnMut(f32)) -> Result<(), FfmpegError> {
+    run_cancellable(ffmpeg, args, total_secs, encoder, &AtomicBool::new(false), on_progress)
+}
+
+/// 同 [`run`]，`cancel` 变成 true 时结束 ffmpeg，返回 [`FfmpegError::Cancelled`]。
+pub fn run_cancellable(
+    ffmpeg: &Path,
+    args: &[String],
+    total_secs: f64,
+    encoder: Encoder,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(f32),
+) -> Result<(), FfmpegError> {
     let mut child = command(ffmpeg)
         .args(args)
         .stdin(Stdio::null())
@@ -212,11 +228,34 @@ pub fn run(ffmpeg: &Path, args: &[String], total_secs: f64, encoder: Encoder, mu
     });
     let parser = ProgressParser::new(total_secs);
     let stdout = child.stdout.take().expect("已设成 piped");
-    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-        if let Some(p) = parser.feed(&line) {
-            on_progress(p);
+    // 读进度放在单独的线程里，这里每 100ms 看一次要不要取消（ffmpeg 卡住不出进度时也能停）
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let out_thread = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = out_thread.join();
+            let _ = err_thread.join();
+            return Err(FfmpegError::Cancelled);
+        }
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(line) => {
+                if let Some(p) = parser.feed(&line) {
+                    on_progress(p);
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
+    let _ = out_thread.join();
     let status = child.wait().map_err(FfmpegError::Spawn)?;
     let err = err_thread.join().unwrap_or_default();
     if status.success() {
@@ -234,6 +273,18 @@ pub fn export(
     plan: &RenderPlan,
     out_path: &Path,
     encoders: &[Encoder],
+    on_progress: impl FnMut(f32),
+) -> Result<Encoder, FfmpegError> {
+    export_cancellable(ffmpeg, plan, out_path, encoders, &AtomicBool::new(false), on_progress)
+}
+
+/// 同 [`export`]，可以中途取消；取消时删掉没写完的输出文件。
+pub fn export_cancellable(
+    ffmpeg: &Path,
+    plan: &RenderPlan,
+    out_path: &Path,
+    encoders: &[Encoder],
+    cancel: &AtomicBool,
     mut on_progress: impl FnMut(f32),
 ) -> Result<Encoder, FfmpegError> {
     let available = probe_encoders(ffmpeg)?;
@@ -246,10 +297,14 @@ pub fn export(
     let mut last_err = FfmpegError::NoEncoder;
     for enc in to_try {
         let args = build_args(plan, &concat_path, out_path, enc);
-        match run(ffmpeg, &args, plan.total_secs, enc, &mut on_progress) {
+        match run_cancellable(ffmpeg, &args, plan.total_secs, enc, cancel, &mut on_progress) {
             Ok(()) => {
                 let _ = std::fs::remove_file(&concat_path);
                 return Ok(enc);
+            }
+            Err(FfmpegError::Cancelled) => {
+                last_err = FfmpegError::Cancelled;
+                break;
             }
             Err(e) => last_err = e,
         }
