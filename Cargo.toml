@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/lapsit-core", "crates/lapsit-recorder", "crates/lapsit-cli"]
+# 桌面应用（Tauri）单独一个工作区：编它要先编前端、要 WebView 的系统库，录制服务和命令行不受影响
+exclude = ["app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

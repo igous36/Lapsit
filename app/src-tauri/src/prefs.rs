@@ -1,0 +1,35 @@
+//! 应用自己的偏好（和录制服务的 config.json 分开）：`<数据目录>/app.json`
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Prefs {
+    /// 手动指定的 ffmpeg
+    pub ffmpeg_path: Option<String>,
+    /// 关窗口时缩到托盘（默认直接退出：录制服务是独立进程，关掉界面不影响录制）
+    pub close_to_tray: bool,
+}
+
+fn path() -> std::path::PathBuf {
+    crate::paths::data_dir().join("app.json")
+}
+
+pub fn load() -> Prefs {
+    std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub fn save(p: &Prefs) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(p).map_err(|e| e.to_string())?;
+    crate::paths::write_atomic(&path(), &bytes).map_err(|e| format!("保存偏好失败：{e}"))
+}
+
+#[tauri::command]
+pub fn prefs_get() -> Prefs {
+    load()
+}
+
+#[tauri::command]
+pub fn prefs_set(prefs: Prefs) -> Result<(), String> {
+    save(&prefs)
+}
