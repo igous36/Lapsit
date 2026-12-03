@@ -1,8 +1,10 @@
 // 浏览器里调界面用的假后端（npm run dev 后直接用浏览器打开）。桌面版不会加载这个文件。
-// 地址参数：?state=recording|paused|idle|off 录制状态，?ffmpeg=0 没有 ffmpeg，?empty 没有作品。
+// 地址参数：?state=recording|paused|idle|off 录制状态，?ffmpeg=0 没有 ffmpeg，?empty 没有作品，
+// ?update 有新版本（?update=fail 下载失败）。
 // 画面是用 canvas 现画的：每张作品一条“越画越完整”的插画。
 
 import type { ArtworkDetail, ArtworkSummary, Config, ExportRequest, FrameRow, SessionRow, Snapshot, Status } from './api';
+import type { UpdateHandle } from './updater';
 
 const q = new URLSearchParams(location.search);
 const stateParam = q.get('state') ?? 'recording';
@@ -291,7 +293,7 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
     case 'ps_plugin_status':
       return r({ available: true, installed: 'current', version: '0.1.0', installedVersion: '0.1.0' });
     case 'prefs_get':
-      return r({ ffmpegPath: null, closeToTray: false });
+      return r({ ffmpegPath: null, closeToTray: false, autoUpdate: true });
     case 'binding_preview': {
       const a = arts.find((x) => x.app.toLowerCase() === String(args.process).toLowerCase() && !x.canvas);
       return r(a ? { path: framePathOf(a, a.frames - 1, 'frames'), width: a.w, height: a.h, artwork: a.name } : null);
@@ -312,4 +314,29 @@ async function listen<T>(event: string, cb: (payload: T) => void): Promise<() =>
   return () => set.delete(cb as Handler);
 }
 
-export const mock = { invoke, listen, src };
+/** ?update 时假装有新版本 0.3.0，下载 2 秒（?update=fail 时下载失败） */
+async function checkUpdate(): Promise<UpdateHandle | null> {
+  const mode = q.get('update');
+  await new Promise((ok) => setTimeout(ok, 600));
+  if (mode === null) return null;
+  return {
+    version: '0.3.0',
+    body: '',
+    async download(on) {
+      const total = 3_200_000;
+      on?.({ event: 'Started', data: { contentLength: total } });
+      for (let got = 0; got < total; got += 160_000) {
+        await new Promise((ok) => setTimeout(ok, 100));
+        on?.({ event: 'Progress', data: { chunkLength: 160_000 } });
+      }
+      if (mode === 'fail') throw new Error('签名校验失败');
+      on?.({ event: 'Finished' });
+    },
+    async install() {
+      await new Promise((ok) => setTimeout(ok, 1500));
+      throw new Error('浏览器里不能安装');
+    },
+  };
+}
+
+export const mock = { invoke, listen, src, checkUpdate };

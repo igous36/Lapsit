@@ -23,6 +23,8 @@ Artikit 的延时录制模块：画画时在后台安静地录，只存画面有
   essentials 版并校验 sha256，或手动指定）、浅色 / 深色、关窗缩到托盘。
 - **托盘**：图标跟着录制状态变，菜单里暂停、继续、停止。
 - **Artikit**：装了 Artikit 时自动登记，主页上能放 Lapsit 磁贴，磁贴显示录制状态，点“暂停 / 继续”不用打开 Lapsit。
+- **自动更新**（和 Peekit 一样）：启动时向 GitHub 查询有没有新版本，有的话右上角出现“更新到 x.y.z”。点了才下载，安装包经过签名校验；
+  安装时录制服务先退出，装好后 Lapsit 和录制服务都自动重新打开。设置里可以关掉自动检查，也能手动检查。
 
 录制本身在独立的后台进程 `lapsit-recorder` 里（随应用安装），关掉 Lapsit 窗口照常录，平时不用开着应用。
 
@@ -47,7 +49,23 @@ npm run app:build     # 发布版安装包：app\src-tauri\target\release\bundle
 ```
 
 开着 Photoshop 时内存紧张，先 `$env:CARGO_BUILD_JOBS=1`。界面也能在浏览器里调（`npm run dev`，用假数据，
-地址参数 `?state=recording|paused|idle|off`、`?ffmpeg=0`、`?empty`）。
+地址参数 `?state=recording|paused|idle|off`、`?ffmpeg=0`、`?empty`、`?update`（有新版本）、`?update=fail`）。
+
+### 发版
+
+自动更新的安装包要签名。私钥不在仓库里，和 Peekit 共用一把（默认 `~/.tauri/peekit-updater.key`，公钥在
+`app/src-tauri/tauri.conf.json`）。私钥丢了，已经装上的 Lapsit 就再也收不到更新，务必备份。
+
+```powershell
+cd app
+npm run release       # 编录制服务 + 签名打包 + 生成 app\src-tauri\target\release\bundle\latest.json
+```
+
+把 NSIS 安装包和 `latest.json` 传到 GitHub Release，设为 Latest；应用读的是 `releases/latest/download/latest.json`，
+所以仓库要是公开的。同一个 `latest.json` 再传到测试版通道（`gh release upload beta latest.json --clobber`），
+装了测试版（版本号像 `0.3.0-beta.1`）的人才能升上来。没有私钥时 `npm run app:build` 照常能用，只是安装包不带更新签名。
+
+发版前用旧版本带 `LAPSIT_UPDATE_PROBE=download` 启动：检查、下载、验签，每一步打到终端，不安装（`check` 只检查，`install` 直接安装）。
 
 ## 只用命令行试
 

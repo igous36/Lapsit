@@ -28,6 +28,10 @@ fn main() {
             }
         }
     }
+    // 应用正在装更新（要覆盖这个 exe）：不启动，装完应用会再拉起
+    if lapsit_recorder::config::update_in_progress(&data_dir) {
+        return;
+    }
     if let Err(e) = run(data_dir, &socket) {
         lapsit_recorder::log!("录制服务退出：{e:#}");
         std::process::exit(1);

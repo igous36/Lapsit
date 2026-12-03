@@ -35,6 +35,8 @@ reqwest = { version = "0.13", default-features = false, features = ["native-tls"
 futures-util = { version = "0.3", default-features = false }
 sha2 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+# 自动更新（和 Peekit 一样）：系统 TLS，不带 rustls，跟随系统代理
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy"] }
 
 [dev-dependencies]
 tempfile = "3"

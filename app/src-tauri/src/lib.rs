@@ -13,6 +13,7 @@ mod prefs;
 mod recorder;
 mod settings;
 mod tray;
+mod update;
 
 use tauri::{Manager, WindowEvent};
 
@@ -36,6 +37,12 @@ fn log_error(msg: String) {
     eprintln!("[lapsit 界面] {msg}");
 }
 
+/// 前端的一行日志（更新自测用）
+#[tauri::command]
+fn log_info(msg: String) {
+    println!("[lapsit] {msg}");
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
@@ -43,6 +50,8 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| artikit::on_second_instance(app, argv)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        // 自动更新：地址和验签公钥写在 tauri.conf.json，前端改不了（见 update.rs、src/updater.ts）
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(recorder::RecorderState::default())
         .manage(assets::Allowed::default())
         .manage(export::ExportState::default())
@@ -51,6 +60,7 @@ pub fn run() {
             tray::setup(app.handle())?;
             recorder::spawn_watcher(app.handle().clone());
             artikit::register(app.handle());
+            update::on_startup();
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -68,6 +78,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             log_error,
+            log_info,
             recorder::recorder_snapshot,
             recorder::recorder_call,
             recorder::recorder_launch,
@@ -100,6 +111,10 @@ pub fn run() {
             prefs::prefs_get,
             prefs::prefs_set,
             artikit::take_link,
+            update::update_prepare,
+            update::update_abort,
+            update::update_probe,
+            update::restart_app,
         ])
         .run(tauri::generate_context!())
         .expect("启动 Lapsit 失败");
