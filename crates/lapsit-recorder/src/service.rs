@@ -63,7 +63,11 @@ struct Recording {
     binding: Binding,
     window: TargetWindow,
     artwork: ArtworkMeta,
+    /// 从窗口标题认出的键。作品合并过时，它和 `artwork.key` 不一样（见 `Store::merge_artworks`）。
+    key: String,
     session_id: String,
+    /// 这次会话的开始时间。
+    session_started_ms: u64,
     /// 这次会话的画面来源（`window`、`ps-plugin`），换来源就另起一次会话。
     source: &'static str,
     capture: Option<Box<dyn CaptureSession>>,
@@ -175,6 +179,8 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             app: self.rec.as_ref().map(|r| r.window.process.clone()),
             artwork: self.rec.as_ref().map(|r| ArtworkRef { id: r.artwork.id.clone(), name: r.artwork.name.clone() }),
             session_id: self.rec.as_ref().map(|r| r.session_id.clone()),
+            source: self.rec.as_ref().map(|r| r.source.to_string()),
+            session_started_ms: self.rec.as_ref().map(|r| r.session_started_ms),
             frames: self.rec.as_ref().map(|r| r.frames).unwrap_or(0),
             active_ms: if self.rec.is_some() { self.activity.active_ms(now) } else { 0 },
             store_dir: self.store.root().to_string_lossy().into_owned(),
@@ -263,7 +269,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         // 窗口还在吗，标题变没变
         let (handle, process, old_title, old_key) = {
             let r = self.rec.as_ref().expect("在录");
-            (r.window.handle, r.window.process.clone(), r.window.title.clone(), r.artwork.key.clone())
+            (r.window.handle, r.window.process.clone(), r.window.title.clone(), r.key.clone())
         };
         let Some(title) = self.platform.window_title(handle) else {
             crate::log!("窗口没了，结束录制");
@@ -422,7 +428,9 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             binding: b.clone(),
             window: w,
             artwork,
+            key: g.key,
             session_id: meta.id,
+            session_started_ms: now,
             source: capture.kind(),
             capture: Some(capture),
             frames: 0,
@@ -462,7 +470,9 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         };
         let artwork = self.store.find_or_create_artwork(&process, &g.key, &g.name, now)?;
         crate::log!("换到作品 {}", artwork.name);
-        self.rotate_session(artwork, source, now)
+        self.rotate_session(artwork, source, now)?;
+        self.rec.as_mut().expect("在录").key = g.key;
+        Ok(())
     }
 
     /// 结束当前会话，马上接着开下一次（换了作品或画面来源）。录制状态照旧，手动暂停也保留。
@@ -476,6 +486,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         let r = self.rec.as_mut().expect("在录");
         r.artwork = artwork;
         r.session_id = meta.id;
+        r.session_started_ms = now;
         r.source = source;
         r.frames = 0;
         self.gate.reset();
@@ -514,7 +525,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         self.title_pending = None;
         self.held = None;
         if manual {
-            self.suppress = Some((rec.window.handle, rec.artwork.key.clone()));
+            self.suppress = Some((rec.window.handle, rec.key.clone()));
         }
         let _ = rec.binding;
         self.state_changed();

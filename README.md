@@ -9,16 +9,65 @@ Artikit 的延时录制模块：画画时在后台安静地录，只存画面有
 
 方案和调研见 [Lapsit 延时录制：调研与架构方案](https://claude.ai/artifact/DHCK1LhbyaZ67Q2V8LQuQU)，代码结构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-## 现在能做什么（MVP，仅 Windows）
+## Lapsit 应用（仅 Windows）
+
+一个轻量的桌面应用（Tauri，安装包几 MB，不含 ffmpeg），装上就能用，不需要 Artikit：
+
+- **录制**：显示录制服务在录哪张画、活跃时长、帧数、画面来源和最新一帧；暂停 / 继续 / 停止，撤回最近 1、5、10 分钟。
+- **作品**：作品网格（封面、活跃时长、帧数、占用）；点进去拖动回看、播放，看每次录制记录；重命名、合并到另一张作品
+  （没保存的文档后来存成文件、被认成两张画时用，以后再录到它也会接过去）、删除作品或某一次录制。
+- **导出**：MP4 / GIF；目标时长或倍速；画幅（原始、16:9、9:16、1:1、4:5）、长边、帧率、首尾停留、留白模糊或纯色、时间范围；
+  跳过视图跳动帧、起稿阶段保留更多帧、仅软件编码；实时预估用多少帧和尺寸；进度条，可以取消；导完直接播放或打开文件夹。
+- **设置**：绑定的绘画软件（自动录制开关、框选画布区域）、无输入多久暂停、切走时暂停、隐私应用、帧仓库位置（可以连同已有作品一起搬）、
+  存帧间隔和画质、开机启动录制服务（录 SAI、CSP 用）、一键安装 / 更新 Photoshop 插件、ffmpeg（找系统的，或下载 gyan.dev 的
+  essentials 版并校验 sha256，或手动指定）、浅色 / 深色、关窗缩到托盘。
+- **托盘**：图标跟着录制状态变，菜单里暂停、继续、停止。
+- **Artikit**：装了 Artikit 时自动登记，主页上能放 Lapsit 磁贴，磁贴显示录制状态，点“暂停 / 继续”不用打开 Lapsit。
+- **自动更新**（和 Peekit 一样）：启动时向 GitHub 查询有没有新版本，有的话右上角出现“更新到 x.y.z”。点了才下载，安装包经过签名校验；
+  安装时录制服务先退出，装好后 Lapsit 和录制服务都自动重新打开。设置里可以关掉自动检查，也能手动检查。
+
+录制本身在独立的后台进程 `lapsit-recorder` 里（随应用安装），关掉 Lapsit 窗口照常录，平时不用开着应用。
+
+## 命令行和录制服务
 
 - 录制服务 `lapsit-recorder`：后台进程，打开已绑定的绘画软件（默认 Photoshop、SAI2、CSP、Krita）并打开文档时自动开录，
   从窗口标题认出是哪张画，换文档自动换作品，关掉窗口自动结束。
 - Photoshop 插件（`ps-plugin/`）：装上以后录 PS 时直接读画布的合成图，只有画布本身，不带界面，缩放、平移也不影响；
   插件没连上时自动退回窗口录制。
 - 命令行 `lapsit`：查看状态、开始 / 停止 / 暂停、删掉最近几分钟、列出作品、导出 MP4 或 GIF。
-- 界面、SAI2 读内存、CSP / Procreate 导入在后面的版本做。
+- SAI2 读内存、CSP / Procreate 导入在后面的版本做。
 
-## 在 Windows 上试
+## 编 Lapsit 应用
+
+需要 Rust（stable）、Node 20+（18.18 以上也行）和 WebView2（Windows 10/11 自带）。
+
+```powershell
+cd app
+npm install
+npm run app:dev       # 先编录制服务当 sidecar，再开发模式启动
+npm run app:build     # 发布版安装包：app\src-tauri\target\release\bundle\nsis\Lapsit_*_x64-setup.exe
+```
+
+开着 Photoshop 时内存紧张，先 `$env:CARGO_BUILD_JOBS=1`。界面也能在浏览器里调（`npm run dev`，用假数据，
+地址参数 `?state=recording|paused|idle|off`、`?ffmpeg=0`、`?empty`、`?update`（有新版本）、`?update=fail`）。
+
+### 发版
+
+自动更新的安装包要签名。私钥不在仓库里，和 Peekit 共用一把（默认 `~/.tauri/peekit-updater.key`，公钥在
+`app/src-tauri/tauri.conf.json`）。私钥丢了，已经装上的 Lapsit 就再也收不到更新，务必备份。
+
+```powershell
+cd app
+npm run release       # 编录制服务 + 签名打包 + 生成 app\src-tauri\target\release\bundle\latest.json
+```
+
+把 NSIS 安装包和 `latest.json` 传到 GitHub Release，设为 Latest；应用读的是 `releases/latest/download/latest.json`，
+所以仓库要是公开的。同一个 `latest.json` 再传到测试版通道（`gh release upload beta latest.json --clobber`），
+装了测试版（版本号像 `0.3.0-beta.1`）的人才能升上来。没有私钥时 `npm run app:build` 照常能用，只是安装包不带更新签名。
+
+发版前用旧版本带 `LAPSIT_UPDATE_PROBE=download` 启动：检查、下载、验签，每一步打到终端，不安装（`check` 只检查，`install` 直接安装）。
+
+## 只用命令行试
 
 需要 Rust（stable）和一个带 libx264 的 ffmpeg（放在 PATH 里，或用 `--ffmpeg` 指定）。
 
@@ -70,6 +119,7 @@ Photoshop 不是用 Creative Cloud 装的话，上面两种都会失败（找不
 
 ```sh
 cargo test --workspace          # 有 ffmpeg 时会跑真实导出的端到端测试；有 Node 22+ 时会让插件代码连真的录制服务
+cd app && npm test && cd src-tauri && cargo test   # 应用：前端单测、后端单测
 node --test ps-plugin/test/lapsit.test.js   # 插件逻辑的单测
 cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc   # 在 Linux 上也能检查 Windows 代码
 ```
