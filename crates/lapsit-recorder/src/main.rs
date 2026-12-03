@@ -75,6 +75,8 @@ fn run(data_dir: PathBuf, socket: &str) -> anyhow::Result<()> {
     let wire = Wire { min_interval_ms: cfg.gate.min_interval_ms, max_edge: plugin_cfg.max_edge };
     let capture = WithPlugin { hub: hub.clone(), fallback: capture };
     let (svc, handle) = Service::new(cfg, ServiceOptions::default(), store, platform, capture);
+    // Artikit 主页上的 Lapsit 磁贴（装了 Artikit 或 Lapsit 应用时才写）
+    let tile_events = handle.events.subscribe();
 
     match ipc::serve(socket, handle) {
         Ok(_) => {}
@@ -94,6 +96,7 @@ fn run(data_dir: PathBuf, socket: &str) -> anyhow::Result<()> {
             lapsit_recorder::log!("PS 插件端口 {} 用不了（{e}），只用窗口捕获", plugin_cfg.port);
         }
     }
+    lapsit_recorder::artikit::spawn(tile_events);
     lapsit_recorder::log!("录制服务启动，帧仓库在 {}", store_dir.display());
     svc.run();
     lapsit_recorder::log!("录制服务正常退出");

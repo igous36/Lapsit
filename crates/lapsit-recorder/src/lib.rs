@@ -6,6 +6,7 @@
 //! - 捕获线程（[`capture`]）：Windows Graphics Capture 回调，只拷画面
 //! - IPC 线程（[`ipc`]）：每个连接一个线程
 
+pub mod artikit;
 pub mod broadcast;
 pub mod capture;
 pub mod config;
