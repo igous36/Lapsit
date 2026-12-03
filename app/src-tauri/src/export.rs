@@ -189,11 +189,16 @@ pub fn export_start(app: AppHandle, state: tauri::State<'_, ExportState>, req: E
     Ok(())
 }
 
-#[tauri::command]
-pub fn export_cancel(state: tauri::State<'_, ExportState>) {
+/// 取消正在进行的导出（没有就什么都不做）
+pub fn cancel(state: &ExportState) {
     if let Some(c) = state.cancel.lock().expect("锁").as_ref() {
         c.store(true, Ordering::Relaxed);
     }
+}
+
+#[tauri::command]
+pub fn export_cancel(state: tauri::State<'_, ExportState>) {
+    cancel(&state);
 }
 
 #[cfg(test)]

@@ -10,14 +10,16 @@
     "sidecar": "node scripts/sidecar.mjs",
     "tauri": "tauri",
     "app:dev": "node scripts/sidecar.mjs && tauri dev",
-    "app:build": "node scripts/sidecar.mjs --release && tauri build"
+    "app:build": "node scripts/sidecar.mjs --release && tauri build",
+    "release": "node scripts/release.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "^5.1.0",
     "@fontsource/jetbrains-mono": "^5.1.0",
     "@tauri-apps/api": "^2.5.0",
     "@tauri-apps/plugin-dialog": "^2.8.4",
-    "@tauri-apps/plugin-opener": "^2.7.3"
+    "@tauri-apps/plugin-opener": "^2.7.3",
+    "@tauri-apps/plugin-updater": "^2.14.1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.5.0",

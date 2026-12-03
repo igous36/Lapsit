@@ -9,6 +9,9 @@ import { el, I, iconButton, svgIcon } from './dom';
 import { appName, duration } from './format';
 import { current as currentSnap, initRecorder, liveActiveMs, subscribe } from './recorder';
 import { applyTheme } from './theme';
+import { initUpdates, startUpdate, updater } from './update';
+import { showsUpdateRow, updateRowLabel } from './update-labels';
+import { percentOf } from './updater';
 import { LibraryView } from './views/library';
 import { RecordView } from './views/record';
 import { SettingsView } from './views/settings';
@@ -67,9 +70,28 @@ async function main(): Promise<void> {
   pill.addEventListener('click', () => go('record'));
 
   const left = el('div', { class: 'topbar__left' }, [el('span', { class: 'wordmark' }, ['Lapsit']), pill]);
-  const controls = windowControls();
-  const topbar = el('header', { class: 'topbar', 'data-tauri-drag-region': true }, [left, tabBar, controls]);
+  // 右上角：有新版本时出现“更新到 x.y.z”（和 Peekit 菜单顶上那一行一样：点了下载安装，下载时底部有进度线）
+  const updateLabel = el('span', { class: 'update-btn__label' });
+  const updateBtn = el('button', { type: 'button', class: 'update-btn', hidden: true }, [el('span', { class: 'update-btn__dot', 'aria-hidden': 'true' }), updateLabel]);
+  updateBtn.addEventListener('click', () => void startUpdate());
+  const right = el('div', { class: 'topbar__right' }, [updateBtn, windowControls()]);
+  const topbar = el('header', { class: 'topbar', 'data-tauri-drag-region': true }, [left, tabBar, right]);
   app.append(topbar, content);
+
+  updater.subscribe((s) => {
+    const has = showsUpdateRow(s);
+    updateBtn.hidden = !has;
+    tabBtns.get('settings')?.classList.toggle('has-update', has);
+    if (!has) return;
+    updateLabel.textContent = updateRowLabel(s);
+    const busy = s.kind === 'downloading' || s.kind === 'installing';
+    updateBtn.disabled = busy;
+    updateBtn.classList.toggle('is-busy', busy);
+    updateBtn.classList.toggle('is-failed', s.kind === 'failed');
+    const p = s.kind === 'downloading' ? percentOf(s.got, s.total) : s.kind === 'installing' ? 100 : null;
+    updateBtn.style.setProperty('--update-p', String((p ?? 0) / 100));
+  });
+  initUpdates();
 
   let current: Tab | null = null;
   function go(tab: Tab, artworkId?: string): void {

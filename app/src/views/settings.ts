@@ -8,6 +8,8 @@ import { current as recorderNow, subscribe } from '../recorder';
 import { setThemeMode, themeMode, type ThemeMode } from '../theme';
 import type { View } from '../main';
 import { pickCrop } from './crop';
+import { autoUpdateTurnedOn, startUpdate, updater } from '../update';
+import { aboutUpdateLine } from '../update-labels';
 
 declare const __APP_VERSION__: string;
 
@@ -18,10 +20,11 @@ export class SettingsView implements View {
   private v: ConfigView | null = null;
   private ff: FfmpegInfo | null = null;
   private plugin: PluginStatus | null = null;
-  private prefs: Prefs = { ffmpegPath: null, closeToTray: false };
+  private prefs: Prefs = { ffmpegPath: null, closeToTray: false, autoUpdate: true };
   private autostart = false;
   private usage = 0;
   private unsub: (() => void) | null = null;
+  private unsubUpdate: (() => void) | null = null;
   private saveTimer = 0;
   private pendingRestart = false;
 
@@ -31,6 +34,7 @@ export class SettingsView implements View {
 
   show(): void {
     void this.load();
+    this.unsubUpdate = updater.subscribe(() => this.renderSection('update'));
     let lastKind = '';
     this.unsub = subscribe((s) => {
       const k = `${s.running}|${s.status?.state.kind}`;
@@ -45,6 +49,8 @@ export class SettingsView implements View {
   hide(): void {
     this.unsub?.();
     this.unsub = null;
+    this.unsubUpdate?.();
+    this.unsubUpdate = null;
   }
 
   private async load(): Promise<void> {
@@ -138,6 +144,7 @@ export class SettingsView implements View {
       this.section('storage', '帧仓库与画质'),
       this.section('plugin', 'Photoshop 插件', '直接读取画布合成图：只录画布，不带界面，缩放、平移不影响画面。'),
       this.section('ffmpeg', 'ffmpeg', '导出视频时使用，平时不运行。'),
+      this.section('update', '更新'),
       this.section('general', '外观与其他'),
     );
     for (const id of this.sections.keys()) this.renderSection(id);
@@ -159,6 +166,8 @@ export class SettingsView implements View {
         return body.replaceChildren(...this.pluginRows());
       case 'ffmpeg':
         return body.replaceChildren(...this.ffmpegRows());
+      case 'update':
+        return body.replaceChildren(...this.updateRows());
       case 'general':
         return body.replaceChildren(...this.generalRows());
     }
@@ -526,7 +535,26 @@ export class SettingsView implements View {
       this.row('外观', theme),
       this.row('关闭窗口时缩到托盘', tray, '默认直接退出。录制服务是独立进程，退出 Lapsit 不影响录制。'),
       this.row('文件', links, this.v!.dataDir),
-      this.row('关于', null, `Lapsit ${__APP_VERSION__} · GPL-3.0-or-later · github.com/igous36/lapsit。Artikit 已安装时会出现在 Artikit 主页。`),
+      this.row('关于', null, `GPL-3.0-or-later · github.com/igous36/lapsit。Artikit 已安装时会出现在 Artikit 主页。`),
+    ];
+  }
+
+  private updateRows(): HTMLElement[] {
+    const auto = toggle(this.prefs.autoUpdate, async (on) => {
+      this.prefs.autoUpdate = on;
+      await api.setPrefs(this.prefs).catch((e) => toast(errText(e)));
+      if (on) autoUpdateTurnedOn();
+    }, '自动检查更新');
+    const line = aboutUpdateLine(updater.state);
+    let action: HTMLElement | null = null;
+    if (line.action) {
+      const kind = line.action;
+      action = kind === 'install' ? button(line.label, 'primary', I.download) : button(line.label, 'secondary');
+      action.addEventListener('click', () => void (kind === 'install' ? startUpdate() : updater.check(true)));
+    }
+    return [
+      this.row('自动检查更新', auto, '启动时查询有没有新版本，只查询不下载。点了“更新”才下载，安装包经过签名校验。'),
+      this.row(`版本 ${__APP_VERSION__}`, action, line.status || '安装更新时录制服务会先退出，装好后自动重新启动。'),
     ];
   }
 }

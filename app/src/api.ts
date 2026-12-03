@@ -2,6 +2,7 @@
 // 在浏览器里调界面时（npm run dev）换成 mock.ts 里的假数据，方便看布局和截图。
 import { convertFileSrc, invoke as tauriInvoke, isTauri } from '@tauri-apps/api/core';
 import { listen as tauriListen } from '@tauri-apps/api/event';
+import type { UpdateHandle } from './updater';
 
 // ───────────── 类型（和 Rust 端的结构对应） ─────────────
 
@@ -183,6 +184,7 @@ export interface PluginStatus {
 export interface Prefs {
   ffmpegPath: string | null;
   closeToTray: boolean;
+  autoUpdate: boolean;
 }
 
 export interface CropPreview {
@@ -196,22 +198,31 @@ export interface CropPreview {
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 type Listen = <T>(event: string, cb: (payload: T) => void) => Promise<() => void>;
+type CheckUpdate = () => Promise<UpdateHandle | null>;
 
 let invokeImpl: Invoke = (cmd, args) => tauriInvoke(cmd, args);
 let listenImpl: Listen = async (event, cb) => tauriListen(event, (e) => cb(e.payload as never));
 let srcImpl: (path: string) => string = (p) => convertFileSrc(p);
+let checkImpl: CheckUpdate = async () => {
+  if (!isTauri()) throw new Error('只有桌面版能检查更新');
+  const { check } = await import('@tauri-apps/plugin-updater');
+  return check({ timeout: 30000 });
+};
 
 export const inTauri = isTauri();
 
 /** 浏览器里调界面时装上假数据（main.ts 在开发模式下调用） */
-export function useMock(m: { invoke: Invoke; listen: Listen; src: (p: string) => string }): void {
+export function useMock(m: { invoke: Invoke; listen: Listen; src: (p: string) => string; checkUpdate: CheckUpdate }): void {
   invokeImpl = m.invoke;
   listenImpl = m.listen;
   srcImpl = m.src;
+  checkImpl = m.checkUpdate;
 }
 
 export const invoke: Invoke = (cmd, args) => invokeImpl(cmd, args);
 export const listen: Listen = (event, cb) => listenImpl(event, cb);
+/** 查有没有新版本（Tauri 更新插件；地址和公钥在 tauri.conf.json），没有返回 null */
+export const checkForUpdate: CheckUpdate = () => checkImpl();
 /** 本地文件 → 能放进 <img src> 的地址 */
 export const fileSrc = (path: string): string => srcImpl(path);
 
@@ -261,6 +272,12 @@ export const api = {
   setPrefs: (prefs: Prefs) => invoke<void>('prefs_set', { prefs }),
   takeLink: () => invoke<{ artwork: string } | null>('take_link'),
   logError: (msg: string) => invoke<void>('log_error', { msg }),
+  logInfo: (msg: string) => invoke<void>('log_info', { msg }),
+
+  updatePrepare: () => invoke<void>('update_prepare'),
+  updateAbort: () => invoke<void>('update_abort'),
+  updateProbe: () => invoke<string>('update_probe'),
+  restartApp: () => invoke<void>('restart_app'),
 };
 
 /** 后端错误是字符串；其他异常取 message */

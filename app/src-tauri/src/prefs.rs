@@ -2,13 +2,21 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Prefs {
     /// 手动指定的 ffmpeg
     pub ffmpeg_path: Option<String>,
     /// 关窗口时缩到托盘（默认直接退出：录制服务是独立进程，关掉界面不影响录制）
     pub close_to_tray: bool,
+    /// 启动时自动检查更新（默认开；只查不下载，见 src/updater.ts）
+    pub auto_update: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs { ffmpeg_path: None, close_to_tray: false, auto_update: true }
+    }
 }
 
 fn path() -> std::path::PathBuf {
@@ -32,4 +40,17 @@ pub fn prefs_get() -> Prefs {
 #[tauri::command]
 pub fn prefs_set(prefs: Prefs) -> Result<(), String> {
     save(&prefs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_update_defaults_on_for_old_files() {
+        // 加这个字段之前存的 app.json
+        let p: Prefs = serde_json::from_str(r#"{"ffmpegPath":null,"closeToTray":true}"#).unwrap();
+        assert!(p.auto_update);
+        assert!(p.close_to_tray);
+    }
 }
