@@ -5,17 +5,33 @@
 
 ## 整体
 
-Cargo 工作区，三个 crate：
+Cargo 工作区，三个 crate，加上桌面应用和 PS 插件：
 
 ```
 crates/
   lapsit-core/       平台无关，全部有单测：帧、变化门、录制状态、帧仓库、导出计划、ffmpeg、IPC 消息
   lapsit-recorder/   录制服务（独立后台进程）：窗口捕获、主循环、写入线程、本地 IPC
   lapsit-cli/        命令行 `lapsit`：控制录制服务、列作品、导出
+app/                 Lapsit 桌面应用（Tauri 2 + 原生 TypeScript，和 Peekit 一样）
+  src/               界面：录制、作品库、作品详情和导出、设置
+  src-tauri/         后端，单独的 Cargo 工作区（不在根工作区里），依赖 lapsit-core
 ps-plugin/           Photoshop UXP 插件：直接读画布，发给录制服务
 ```
 
-以后的界面放在 Artikit 启动器里（Tauri 2 + 原生 TypeScript，和 Peekit 一样），通过同一套 IPC 控制录制服务，导出直接调 `lapsit-core`。
+### 桌面应用
+
+应用是录制服务的遥控器加作品库，不参与录制：
+
+- 录制状态和控制：连录制服务的 IPC，订阅 `state`、`frame_saved`、`session_closed` 事件；连不上时每 1.5 秒重试。
+  “启动录制服务”用分离进程拉起随应用安装的 `lapsit-recorder.exe`（Tauri sidecar），应用关掉后录制服务照常运行。
+- 作品库：只读打开帧仓库（`lapsit-core::store`），缩略图和帧通过 Tauri 的 asset 协议直接读文件。
+  重命名、合并、删除作品直接改仓库；正在录的会话不能删或合并。
+- 导出：在应用进程里调 `lapsit-core` 的导出（可取消），ffmpeg 按顺序找：设置里指定的、应用下载的、系统 PATH 上的。
+  应用里可以一键下载 ffmpeg（固定版本，校验 sha256，只解出 ffmpeg.exe 和 LICENSE）。
+- 设置：改的是录制服务的 `config.json`；录制服务空闲时自动重启生效，正在录时等这段结束再重启。
+  开机启动写 HKCU Run；PS 插件安装用 UAC 提权跑 `ps-plugin/install-sideload.ps1`。
+- Artikit：启动时在 `%APPDATA%\Artikit\apps\lapsit.json` 登记自己；录制服务往 `status/lapsit.json` 写磁贴状态。
+  没装 Artikit 也完整可用。带 `--pause`、`--resume`、`--stop`、`--start` 启动时直接转给录制服务，不开界面。
 
 录制服务是单独的进程，不跟启动器一起：启动器关掉、更新或崩溃时照常录。它只做采集和写盘，功能少、改动少，所以稳定。
 导出不在录制服务里做，ffmpeg 只在导出时启动。
