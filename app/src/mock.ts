@@ -3,7 +3,7 @@
 // ?update 有新版本（?update=fail 下载失败），?plugin=fail 插件安装失败。
 // 画面是用 canvas 现画的：每张作品一条“越画越完整”的插画。
 
-import type { ArtworkDetail, ArtworkSummary, Config, ExportRequest, FrameRow, SessionRow, Snapshot, Status } from './api';
+import type { ArtworkDetail, ArtworkSummary, Config, ExportRequest, FrameRow, Request, SessionRow, Snapshot, Status } from './api';
 import type { UpdateHandle } from './updater';
 
 const q = new URLSearchParams(location.search);
@@ -300,6 +300,20 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
         installedVersion: q.get('ps') === 'new' ? null : q.get('ps') === 'old' ? '0.2.0' : '0.2.1',
         photoshop: ['Adobe Photoshop 2025'],
       });
+    case 'recorder_call': {
+      const req = args.req as Request;
+      // 多开文档窗口时，录制页会让用户选录哪个
+      if (req.cmd === 'windows') {
+        return r({
+          type: 'windows',
+          windows: [
+            { handle: 1, process: 'Photoshop.exe', title: 'sky.psd @ 50% (RGB/8)', document: 'sky.psd', foreground: true },
+            { handle: 2, process: 'Photoshop.exe', title: 'moon.psd @ 33% (RGB/8) *', document: 'moon.psd', foreground: false },
+          ],
+        });
+      }
+      return r({ type: 'status', ...status().status });
+    }
     case 'prefs_get':
       return r({ ...mockPrefs });
     case 'prefs_set':

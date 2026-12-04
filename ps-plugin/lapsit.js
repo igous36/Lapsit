@@ -4,6 +4,25 @@
 const OPEN = 1;
 
 /**
+ * 标题里的文档名：PS 窗口标题是 `sea.psd @ 33% (RGB/8) *`，`document.title` 只有 `sea.psd`。
+ * 去掉缩放、图层信息和未保存的星号，只留认作品用的那部分。
+ */
+function documentName(s) {
+  if (!s) return "";
+  let t = String(s).trim().replace(/^\*+|\*+$/g, "").trim();
+  const at = t.indexOf(" @ ");
+  if (at >= 0) t = t.slice(0, at);
+  return t.trim().toLowerCase();
+}
+
+/** 是不是正在录的那张画。没指定文档（老版本录制服务）时不限制。 */
+function sameDoc(expected, title) {
+  const a = documentName(expected);
+  const b = documentName(title);
+  return !a || !b || a === b;
+}
+
+/**
  * 读画布时请求的尺寸：不超过 maxEdge 的最大一层 PS 缩略层级（每层长宽各减半，向上取整）。
  * 正好是一层时 PS 直接给缓存好的平滑缩略图；随便给个尺寸它会从相邻层再缩放，笔画边缘出锯齿。
  * 返回 null 表示原尺寸就不超过 maxEdge，不用缩。
@@ -45,7 +64,9 @@ function createLapsit(env) {
   // 连不上时自动拉起录制服务：拉起后在连上之前不再拉；启动失败或用户拒绝后不再自动拉，等面板上手动点
   let launchPending = false;
   let launchBlocked = false;
-  const status = { connected: false, capturing: false, sent: 0, lastMs: 0, error: "", launching: false };
+  // 录制服务正在录的文档（`state` 消息里的 doc_title）：只取这张画，切到别的画布时不发帧
+  let expectedDoc = null;
+  const status = { connected: false, capturing: false, sent: 0, lastMs: 0, error: "", launching: false, otherDoc: false };
 
   function report() {
     status.connected = !!ws && ws.readyState === OPEN;
@@ -124,8 +145,10 @@ function createLapsit(env) {
       } else if (m.type === "state") {
         const was = capturing;
         capturing = !!m.capturing;
-        // 刚开始录或刚恢复：先取一张，不用等下一笔
-        if (capturing && !was) {
+        expectedDoc = m.doc_title || null;
+        if (!capturing) status.otherDoc = false;
+        // 刚开始录、刚恢复，或者服务换了要录的文档（用户选了另一个窗口）：先取一张，不用等下一笔
+        if (capturing && (!was || matchesActiveDoc())) {
           lastKey = null;
           markDirty();
         }
@@ -151,6 +174,15 @@ function createLapsit(env) {
 
   function keyOf(doc) {
     return doc ? `${doc.id}:${doc.historyId}` : null;
+  }
+
+  function matchesActiveDoc() {
+    try {
+      const doc = env.activeDoc();
+      return !!doc && sameDoc(expectedDoc, doc.title);
+    } catch (e) {
+      return false;
+    }
   }
 
   function markDirty() {
@@ -181,6 +213,14 @@ function createLapsit(env) {
     const doc = env.activeDoc();
     if (!doc || !ws || ws.readyState !== OPEN) return;
     lastKey = keyOf(doc);
+    // 多开文档窗口时 `activeDocument` 会跟着用户切画布：不是正在录的那张就不发，
+    // 否则别的画布的帧会混进同一张作品里
+    if (!sameDoc(expectedDoc, doc.title)) {
+      status.otherDoc = true;
+      report();
+      return;
+    }
+    status.otherDoc = false;
     busy = true;
     const t0 = env.now();
     try {

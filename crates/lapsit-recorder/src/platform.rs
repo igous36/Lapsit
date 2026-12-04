@@ -16,6 +16,15 @@ pub struct TargetWindow {
 pub trait Platform: Send {
     /// 找某个进程最大的那个可见主窗口。
     fn find_window(&self, process: &str) -> Option<TargetWindow>;
+    /// 某个进程现在开着的所有可见顶层窗口，大的在前。
+    /// 同一个软件开着多个文档窗口时，用户从里面选录哪一个（见 `Request::Windows`）。
+    fn windows(&self, process: &str) -> Vec<TargetWindow> {
+        self.find_window(process).into_iter().collect()
+    }
+    /// 前台窗口的句柄；拿不到返回 `None`。
+    fn foreground_window(&self) -> Option<u64> {
+        None
+    }
     /// 窗口的当前标题；窗口已经没了返回 `None`。
     fn window_title(&self, handle: u64) -> Option<String>;
     /// 输入和前台情况。
@@ -53,23 +62,40 @@ mod win {
         Window::from_raw_hwnd(handle as isize as *mut core::ffi::c_void).process_name().ok()
     }
 
+    /// 某个进程的所有可见顶层窗口，大的在前。面板、工具窗口会被 `is_valid` 过滤掉。
+    fn windows_of(process: &str) -> Vec<TargetWindow> {
+        let Ok(windows) = Window::enumerate() else { return Vec::new() };
+        let mut found: Vec<(i64, TargetWindow)> = windows
+            .into_iter()
+            .filter(|w| w.is_valid())
+            .filter(|w| w.process_name().is_ok_and(|p| p.eq_ignore_ascii_case(process)))
+            .filter_map(|w| {
+                let area = w.width().ok()? as i64 * w.height().ok()? as i64;
+                Some((
+                    area,
+                    TargetWindow {
+                        handle: w.as_raw_hwnd() as isize as u64,
+                        process: w.process_name().unwrap_or_else(|_| process.to_string()),
+                        title: w.title().unwrap_or_default(),
+                    },
+                ))
+            })
+            .collect();
+        found.sort_by_key(|(area, _)| std::cmp::Reverse(*area));
+        found.into_iter().map(|(_, w)| w).collect()
+    }
+
     impl Platform for WindowsPlatform {
         fn find_window(&self, process: &str) -> Option<TargetWindow> {
-            let windows = Window::enumerate().ok()?;
-            windows
-                .into_iter()
-                .filter(|w| w.is_valid())
-                .filter(|w| w.process_name().map(|p| p.eq_ignore_ascii_case(process)).unwrap_or(false))
-                .filter_map(|w| {
-                    let area = w.width().ok()? as i64 * w.height().ok()? as i64;
-                    Some((area, w))
-                })
-                .max_by_key(|(area, _)| *area)
-                .map(|(_, w)| TargetWindow {
-                    handle: w.as_raw_hwnd() as isize as u64,
-                    process: w.process_name().unwrap_or_else(|_| process.to_string()),
-                    title: w.title().unwrap_or_default(),
-                })
+            windows_of(process).into_iter().next()
+        }
+
+        fn windows(&self, process: &str) -> Vec<TargetWindow> {
+            windows_of(process)
+        }
+
+        fn foreground_window(&self) -> Option<u64> {
+            Window::foreground().ok().map(|w| w.as_raw_hwnd() as isize as u64)
         }
 
         fn window_title(&self, handle: u64) -> Option<String> {

@@ -29,12 +29,23 @@ export interface Snapshot {
 
 export type Request =
   | { cmd: 'status' }
-  | { cmd: 'start'; binding: string | null }
+  | { cmd: 'start'; binding: string | null; window?: number | null }
+  | { cmd: 'windows'; process?: string | null }
   | { cmd: 'stop' }
   | { cmd: 'pause' }
   | { cmd: 'resume' }
   | { cmd: 'drop_recent'; minutes: number }
   | { cmd: 'shutdown' };
+
+/** 已绑定软件现在开着的一个窗口（多开文档窗口时让用户选录哪一个） */
+export interface WindowInfo {
+  handle: number;
+  process: string;
+  title: string;
+  /** 从标题认出的文档名；认不出（软件主页、面板等）是 null */
+  document: string | null;
+  foreground: boolean;
+}
 
 export interface ArtworkSummary {
   id: string;
@@ -245,6 +256,12 @@ export const emitAll: Emit = (event, payload) => emitImpl(event, payload);
 export const checkForUpdate: CheckUpdate = () => checkImpl();
 /** 本地文件 → 能放进 <img src> 的地址 */
 export const fileSrc = (path: string): string => srcImpl(path);
+
+/** 录制服务现在开着的窗口。老版本录制服务不认这个请求，返回空列表。 */
+export async function recorderWindows(): Promise<WindowInfo[]> {
+  const r = (await api.call({ cmd: 'windows' })) as { type?: string; windows?: WindowInfo[] };
+  return r?.windows ?? [];
+}
 
 /** 一帧的缩略图 / 原图路径 */
 export function framePath(d: ArtworkDetail, f: FrameRow, kind: 'thumbs' | 'frames'): string {

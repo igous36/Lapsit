@@ -13,6 +13,7 @@ use crate::broadcast::Broadcaster;
 use crate::capture::{CaptureBackend, CaptureSession};
 use crate::config::{Binding, Config};
 use crate::platform::{Platform, TargetWindow};
+use crate::plugin::is_photoshop;
 use crate::sink::{frame_channel, FrameSink, FrameSource};
 use crate::writer::{EncodeSettings, Writer};
 use crossbeam_channel::{select, tick, unbounded, Receiver, Sender};
@@ -21,7 +22,7 @@ use lapsit_core::artwork::{guess_from_title, ArtworkGuess};
 use lapsit_core::frame::Frame;
 use lapsit_core::gate::{ChangeGate, Kept};
 use lapsit_core::now_ms;
-use lapsit_core::protocol::{ArtworkRef, Event, Request, Response, Status};
+use lapsit_core::protocol::{ArtworkRef, Event, Request, Response, Status, WindowInfo};
 use lapsit_core::store::{ArtworkMeta, Store};
 use std::sync::Arc;
 use std::time::Duration;
@@ -65,6 +66,11 @@ struct Recording {
     artwork: ArtworkMeta,
     /// 从窗口标题认出的键。作品合并过时，它和 `artwork.key` 不一样（见 `Store::merge_artworks`）。
     key: String,
+    /// 窗口里现在开着哪个文档（去掉缩放、图层信息）。PS 插件只发这张画的画面。
+    document: String,
+    /// 窗口标题刚变成别的文档、还在等标题稳定（`title_pending`）时的文档名。
+    /// 插件马上按这个取图，稳定前送来的画面先压着，免得切标签后头 3 秒画的东西丢掉。
+    pending_document: Option<String>,
     session_id: String,
     /// 这次会话的开始时间。
     session_started_ms: u64,
@@ -72,6 +78,13 @@ struct Recording {
     source: &'static str,
     capture: Option<Box<dyn CaptureSession>>,
     frames: u64,
+}
+
+impl Recording {
+    /// 插件该按哪个文档取图：标题刚变成别的文档、还没稳定时先按新的，稳定前的画面压着等换会话。
+    fn plugin_document(&self) -> &str {
+        self.pending_document.as_deref().unwrap_or(&self.document)
+    }
 }
 
 pub struct Service<P: Platform, C: CaptureBackend> {
@@ -192,11 +205,19 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
     fn state_changed(&mut self) {
         let state = self.activity.state();
         self.frames.set_wanted(self.rec.is_some() && self.activity.is_capturing());
+        // PS 插件只取正在录的这个文档，切到别的画布时不发帧
+        self.sync_plugin_document();
         if state != self.logged_state {
             crate::log!("状态：{}", describe(state));
             self.logged_state = state;
         }
         self.events.send(Event::State(self.status()));
+    }
+
+    /// 现在该让插件录哪个文档：标题刚变成别的文档时先按新的（画面会压着等稳定），否则按当前文档。
+    fn sync_plugin_document(&self) {
+        let document = self.rec.as_ref().map(|r| r.plugin_document().to_string());
+        self.capture.set_document(document.as_deref());
     }
 
     fn save(&mut self, k: Kept) {
@@ -279,10 +300,20 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         if title == old_title {
             if self.title_pending.take().is_some() {
                 // 闪了一下又回来了：接着录
+                if let Some(r) = self.rec.as_mut() {
+                    r.pending_document = None;
+                }
                 self.release_held();
             }
+            self.sync_plugin_document();
         } else {
             let guess = identify(&process, handle, &title);
+            // 插件马上跟到窗口里现在显示的文档，不等标题稳定：切标签后这 3 秒画的东西先压着，
+            // 稳定后交给新会话。认不出（标题闪成应用名）时保持原来的文档。
+            if let Some(g) = &guess {
+                self.rec.as_mut().expect("在录").pending_document = Some(g.name.clone());
+            }
+            self.sync_plugin_document();
             // 还是同一个文档（缩放比例、图层名变了）就不用等
             let settled = guess.as_ref().is_some_and(|g| g.key == old_key) || {
                 let since = match &self.title_pending {
@@ -296,7 +327,11 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             };
             if settled {
                 self.title_pending = None;
-                self.rec.as_mut().expect("在录").window.title = title.clone();
+                {
+                    let r = self.rec.as_mut().expect("在录");
+                    r.pending_document = None;
+                    r.window.title = title.clone();
+                }
                 match guess {
                     None => {
                         crate::log!("认不出当前文档（{title}），结束录制");
@@ -313,6 +348,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
                     Some(_) => {}
                 }
                 self.release_held();
+                self.sync_plugin_document();
             }
         }
 
@@ -364,8 +400,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
     fn try_auto_start(&mut self, now: u64) {
         let bindings: Vec<Binding> = self.cfg.bindings.iter().filter(|b| b.auto_start).cloned().collect();
         for b in bindings {
-            let Some(w) = self.platform.find_window(&b.process) else { continue };
-            let Some(g) = identify(&w.process, w.handle, &w.title) else { continue };
+            let Some((w, g)) = self.recordable_windows(&b).into_iter().next() else { continue };
             if self.suppress.as_ref() == Some(&(w.handle, g.key.clone())) {
                 continue;
             }
@@ -386,22 +421,100 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         }
     }
 
-    fn start(&mut self, binding: Option<String>, now: u64) -> anyhow::Result<()> {
-        if self.rec.is_some() {
-            anyhow::bail!("已在录制中");
+    /// 某个绑定现在能录的窗口：认得出文档的那些。PS 多开文档窗口时前台窗口排最前（用户正在画的这张），
+    /// 其余按窗口大小；其他软件保持原来的“最大的窗口”，免得把前台的文件对话框当成画布。
+    fn recordable_windows(&self, b: &Binding) -> Vec<(TargetWindow, ArtworkGuess)> {
+        let mut list: Vec<(TargetWindow, ArtworkGuess)> = self
+            .platform
+            .windows(&b.process)
+            .into_iter()
+            .filter_map(|w| identify(&w.process, w.handle, &w.title).map(|g| (w, g)))
+            .collect();
+        if is_photoshop(&b.process) {
+            if let Some(foreground) = self.platform.foreground_window() {
+                if let Some(i) = list.iter().position(|(w, _)| w.handle == foreground) {
+                    let front = list.remove(i);
+                    list.insert(0, front);
+                }
+            }
+        }
+        list
+    }
+
+    /// 给界面列窗口：每个已绑定软件现在开着的窗口，认得出文档的在前、前台窗口排最前。
+    fn list_windows(&self, only_process: Option<&str>) -> Vec<WindowInfo> {
+        let foreground = self.platform.foreground_window();
+        let mut out: Vec<WindowInfo> = Vec::new();
+        for b in &self.cfg.bindings {
+            if only_process.is_some_and(|p| !b.process.eq_ignore_ascii_case(p)) {
+                continue;
+            }
+            for w in self.platform.windows(&b.process) {
+                let document = identify(&w.process, w.handle, &w.title).map(|g| g.name);
+                out.push(WindowInfo {
+                    handle: w.handle,
+                    process: w.process,
+                    title: w.title,
+                    document,
+                    foreground: foreground == Some(w.handle),
+                });
+            }
+        }
+        out.sort_by_key(|w| (w.document.is_none(), !w.foreground));
+        out
+    }
+
+    /// 开始录。`window` 给了句柄就录那个窗口；给的时候如果已经在录别的窗口，先结束这次会话再换过去。
+    fn start(&mut self, binding: Option<String>, window: Option<u64>, now: u64) -> anyhow::Result<()> {
+        if let Some(r) = &self.rec {
+            if window == Some(r.window.handle) {
+                return Ok(()); // 已经在录这个窗口
+            }
+            if window.is_none() {
+                anyhow::bail!("已在录制中");
+            }
         }
         let candidates: Vec<Binding> = match &binding {
             Some(name) => vec![self.cfg.binding(name).cloned().ok_or_else(|| anyhow::anyhow!("未找到名为 {name} 的绑定"))?],
             None => self.cfg.bindings.clone(),
         };
-        for b in candidates {
-            if let Some(w) = self.platform.find_window(&b.process) {
+        let mut keep_paused = false;
+        let (b, w, g) = match window {
+            // 用户选了一个窗口：录它
+            Some(handle) => {
+                let found = candidates
+                    .iter()
+                    .find_map(|b| self.platform.windows(&b.process).into_iter().find(|w| w.handle == handle).map(|w| (b.clone(), w)));
+                let Some((b, w)) = found else {
+                    anyhow::bail!("所选窗口已经不在了，请重新选择要录制的窗口")
+                };
                 let g = identify(&w.process, w.handle, &w.title)
-                    .ok_or_else(|| anyhow::anyhow!("无法识别 {} 中的当前文档，请先打开或保存文件", b.name))?;
-                return self.start_with(&b, w, g, now);
+                    .ok_or_else(|| anyhow::anyhow!("所选窗口里没有打开的文档，请先在软件里打开要录的画"))?;
+                (b, w, g)
             }
+            // 没指定：录第一个找得到的已绑定软件，多开窗口时优先前台那个
+            None => {
+                let found = candidates.iter().find_map(|b| self.recordable_windows(b).into_iter().next().map(|(w, g)| (b.clone(), w, g)));
+                let Some(found) = found else {
+                    let msg = candidates
+                        .first()
+                        .map(|b| format!("无法识别 {} 中的当前文档，请先打开或保存文件", b.name))
+                        .unwrap_or_else(|| "未找到已绑定软件的窗口".into());
+                    anyhow::bail!("{msg}");
+                };
+                found
+            }
+        };
+        if self.rec.is_some() {
+            // 换到另一个窗口：结束当前会话，新窗口从头开始新的会话；手动暂停照旧
+            keep_paused = matches!(self.activity.state(), RecState::Paused(PauseReason::Manual));
+            self.stop_recording(now, false);
         }
-        anyhow::bail!("未找到已绑定软件的窗口")
+        self.start_with(&b, w, g, now)?;
+        if keep_paused && self.activity.set_manual_pause(true, now).is_some() {
+            self.state_changed();
+        }
+        Ok(())
     }
 
     fn start_with(&mut self, b: &Binding, w: TargetWindow, g: ArtworkGuess, now: u64) -> anyhow::Result<()> {
@@ -409,6 +522,8 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         self.frames.clear();
         // 先打开，捕获一开始送来的那帧才不会被丢掉
         self.frames.set_wanted(true);
+        // 插件可能马上就送帧，先告诉它该取哪张画
+        self.capture.set_document(Some(&g.name));
         let capture = self.capture.start(&w, b.crop, self.cfg.capture_interval_ms, self.sink.clone())?;
         let meta = match self.writer.begin(&artwork.id, capture.kind(), now) {
             Ok(m) => m,
@@ -421,7 +536,14 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         self.activity.start(now);
         self.last_checkpoint_ms = now;
         self.suppress = None;
-        crate::log!("开始录制：{} / {}（会话 {}，来源 {}）", w.process, artwork.name, meta.id, capture.kind());
+        crate::log!(
+            "开始录制：{} / {}（窗口 0x{:x}，会话 {}，来源 {}）",
+            w.process,
+            artwork.name,
+            w.handle,
+            meta.id,
+            capture.kind()
+        );
         self.title_pending = None;
         self.held = None;
         self.rec = Some(Recording {
@@ -429,6 +551,8 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             window: w,
             artwork,
             key: g.key,
+            document: g.name,
+            pending_document: None,
             session_id: meta.id,
             session_started_ms: now,
             source: capture.kind(),
@@ -470,8 +594,13 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         };
         let artwork = self.store.find_or_create_artwork(&process, &g.key, &g.name, now)?;
         crate::log!("换到作品 {}", artwork.name);
+        {
+            let r = self.rec.as_mut().expect("在录");
+            r.key = g.key;
+            r.document = g.name;
+        }
+        // 换会话时会把新的文档名推给插件（state_changed），之后只收新画布
         self.rotate_session(artwork, source, now)?;
-        self.rec.as_mut().expect("在录").key = g.key;
         Ok(())
     }
 
@@ -535,10 +664,11 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         let now = now_ms();
         let resp = match req {
             Request::Status => Response::Status(self.status()),
-            Request::Start { binding } => match self.start(binding, now) {
+            Request::Start { binding, window } => match self.start(binding, window, now) {
                 Ok(()) => Response::Status(self.status()),
                 Err(e) => Response::Error { message: e.to_string() },
             },
+            Request::Windows { process } => Response::Windows { windows: self.list_windows(process.as_deref()) },
             Request::Stop => {
                 self.stop_recording(now, true);
                 Response::Status(self.status())

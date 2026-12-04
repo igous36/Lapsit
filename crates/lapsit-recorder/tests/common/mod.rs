@@ -15,6 +15,10 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 pub struct World {
     pub window: Option<TargetWindow>,
+    /// 同一个软件额外开着的窗口（多开文档窗口）。
+    pub others: Vec<TargetWindow>,
+    /// 前台窗口的句柄。
+    pub foreground: Option<u64>,
     pub presence: Presence,
     pub sink: Option<FrameSink>,
     pub captures_started: u32,
@@ -29,8 +33,16 @@ impl Platform for Fake {
     fn find_window(&self, process: &str) -> Option<TargetWindow> {
         self.0.lock().unwrap().window.clone().filter(|w| w.process.eq_ignore_ascii_case(process))
     }
+    fn windows(&self, process: &str) -> Vec<TargetWindow> {
+        let w = self.0.lock().unwrap();
+        w.window.iter().chain(w.others.iter()).filter(|w| w.process.eq_ignore_ascii_case(process)).cloned().collect()
+    }
+    fn foreground_window(&self) -> Option<u64> {
+        self.0.lock().unwrap().foreground
+    }
     fn window_title(&self, handle: u64) -> Option<String> {
-        self.0.lock().unwrap().window.as_ref().filter(|w| w.handle == handle).map(|w| w.title.clone())
+        let w = self.0.lock().unwrap();
+        w.window.iter().chain(w.others.iter()).find(|w| w.handle == handle).map(|w| w.title.clone())
     }
     fn presence(&self, _t: &TargetWindow, _b: &[String]) -> Presence {
         self.0.lock().unwrap().presence

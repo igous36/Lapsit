@@ -120,6 +120,19 @@ fn make(name: &str, saved: bool) -> ArtworkGuess {
     ArtworkGuess { key: name.to_lowercase(), name: name.to_string(), saved }
 }
 
+/// 两个名字是不是同一张画：忽略大小写、未保存的星号，PS 标题里 ` @ ` 后面是缩放和图层信息，不算名字。
+///
+/// 窗口标题是 `sea.psd @ 33% (RGB/8)`，插件里 `document.title` 只有 `sea.psd`，两边都用它比较。
+pub fn same_document(a: &str, b: &str) -> bool {
+    fn name(s: &str) -> String {
+        let s = strip_dirty_marks(s);
+        let s = s.split_once(" @ ").map_or(s, |(name, _)| name);
+        strip_dirty_marks(s).to_lowercase()
+    }
+    let (a, b) = (name(a), name(b));
+    !a.is_empty() && a == b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +168,17 @@ mod tests {
         let a = guess_from_title("Photoshop.exe", "Sky.psd @ 50% (RGB/8)").unwrap();
         let b = guess_from_title("Photoshop.exe", "sky.PSD @ 25% (Layer 3, RGB/8) *").unwrap();
         assert_eq!(a.key, b.key);
+    }
+
+    #[test]
+    fn same_document_ignores_zoom_star_and_case() {
+        assert!(same_document("sea.psd", "sea.psd"));
+        assert!(same_document("Sea.PSD", "sea.psd"));
+        assert!(same_document("sea.psd @ 33.3% (Layer 1, RGB/8#) *", "sea.psd"));
+        assert!(same_document("*未标题-1", "未标题-1"));
+        assert!(!same_document("sea.psd", "moon.psd"));
+        assert!(!same_document("", ""));
+        assert!(!same_document("Adobe Photoshop 2027", "sea.psd"));
     }
 
     #[test]

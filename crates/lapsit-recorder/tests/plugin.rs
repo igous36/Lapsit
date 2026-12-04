@@ -66,9 +66,70 @@ fn canvas(w: u32, h: u32, strokes: u32) -> Vec<u8> {
 }
 
 fn send_frame(ws: &mut Ws, w: u32, h: u32, px: Vec<u8>) {
-    let header = serde_json::json!({"type": "frame", "width": w, "height": h, "components": 3, "doc_id": 1, "doc_title": "sea.psd"});
+    send_frame_as(ws, "sea.psd", w, h, px);
+}
+
+/// 插件发一帧，说这是哪个文档（PS 里 `document.title`）。
+fn send_frame_as(ws: &mut Ws, doc: &str, w: u32, h: u32, px: Vec<u8>) {
+    let header = serde_json::json!({"type": "frame", "width": w, "height": h, "components": 3, "doc_id": 1, "doc_title": doc});
     ws.send(Message::text(header.to_string())).unwrap();
     ws.send(Message::binary(px)).unwrap();
+}
+
+#[test]
+fn plugin_follows_tab_switch_during_settle() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = Store::open(dir.path().join("store")).unwrap();
+    let store = Arc::new(store);
+    let mut cfg = Config::default();
+    cfg.gate.min_interval_ms = 60;
+
+    let world = Fake::default();
+    {
+        let mut w = world.0.lock().unwrap();
+        w.window = Some(TargetWindow { handle: 3, process: "Photoshop.exe".into(), title: "sea.psd @ 33.3% (Layer 1, RGB/8)".into() });
+        w.presence = Presence { input_idle_ms: 0, target_foreground: true, blocked_foreground: false };
+    }
+    let hub = PluginHub::default();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    hub.serve_on(listener, Wire { min_interval_ms: 60, max_edge: 2560 }).unwrap();
+    let capture = WithPlugin { hub: hub.clone(), fallback: world.clone() };
+    // 标题稳定时间给长一点，好在稳定的这一秒里往插件发帧
+    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 1000 };
+    let (svc, handle) = Service::new(cfg, opts, store.clone(), world.clone(), capture);
+    let name = format!("lapsit-test-plugin-tab-{}.sock", std::process::id());
+    ipc::serve(&name, handle).unwrap();
+    let svc_thread = std::thread::spawn(move || svc.run());
+    let mut c = Client::connect(&name).unwrap();
+
+    let mut ws = connect(port);
+    expect_msg(&mut ws, "设置", |v| v["type"] == "config");
+    let s = wait_for(&mut c, "自动开录", |s| s.state == RecState::Recording);
+    assert_eq!(s.source.as_deref(), Some("ps-plugin"));
+    let sea = s.artwork.unwrap();
+    expect_msg(&mut ws, "开始取图", is_state(true));
+    send_frame(&mut ws, 96, 64, canvas(96, 64, 1));
+    wait_for(&mut c, "sea 有帧", |s| s.frames >= 1);
+
+    // 在 PS 里切到另一个标签页：窗口标题立刻变了，但服务要等一会儿稳定才换作品。
+    // 这期间插件按新文档取图，画面先压着，稳定后进新作品，不能丢，也不能进旧作品。
+    world.0.lock().unwrap().window.as_mut().unwrap().title = "moon.psd @ 33.3% (Layer 1, RGB/8)".into();
+    let state = expect_msg(&mut ws, "插件收到新文档", |v| v["type"] == "state" && v["doc_title"] == "moon.psd");
+    assert_eq!(state["capturing"], true);
+    send_frame_as(&mut ws, "moon.psd", 96, 64, canvas(96, 64, 2));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(wait_for(&mut c, "状态", |_| true).artwork.unwrap().id, sea.id, "标题还没稳定");
+
+    let s = wait_for(&mut c, "换到 moon", |s| s.artwork.as_ref().is_some_and(|a| a.name == "moon.psd"));
+    assert!(s.frames >= 1, "稳定前压着的那帧没丢");
+    let moon = s.artwork.unwrap();
+    assert_ne!(moon.id, sea.id);
+
+    assert_eq!(c.request(&Request::Shutdown).unwrap(), Response::Ok);
+    svc_thread.join().unwrap();
+    assert_eq!(store.frames(&sea.id).unwrap().len(), 1, "moon 的画面不能进 sea");
+    assert!(!store.frames(&moon.id).unwrap().is_empty());
 }
 
 #[test]
@@ -122,6 +183,15 @@ fn plugin_source_takes_over_and_falls_back() {
         std::thread::sleep(Duration::from_millis(90));
     }
     wait_for(&mut c, "插件的帧存下来", |s| s.frames >= 3);
+
+    // 3b. 同一个 PS 里切换到别的画布（另一个文档窗口）：插件发来的别的文档的画面不能混进这张作品
+    let before = wait_for(&mut c, "状态", |_| true).frames;
+    send_frame_as(&mut ws, "moon.psd", 96, 64, canvas(96, 64, 40));
+    std::thread::sleep(Duration::from_millis(250));
+    assert_eq!(wait_for(&mut c, "状态", |_| true).frames, before, "别的画布不能串进来");
+    // 切回正在录的那张：照常收
+    send_frame_as(&mut ws, "Sea.PSD", 96, 64, canvas(96, 64, 41));
+    wait_for(&mut c, "切回后继续收", |s| s.frames > before);
 
     // 4. 切走：暂停，插件收到不用取图
     world.0.lock().unwrap().presence.target_foreground = false;

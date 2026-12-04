@@ -269,6 +269,115 @@ fn exits_after_apps_are_closed() {
 }
 
 #[test]
+fn picks_foreground_window_and_switches() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = Store::open(dir.path().join("store")).unwrap();
+    let store = Arc::new(store);
+    let mut cfg = Config::default();
+    cfg.gate.min_interval_ms = 60;
+    let ps = |handle: u64, title: &str| TargetWindow { handle, process: "Photoshop.exe".into(), title: title.into() };
+    let world = Fake::default();
+    {
+        let mut w = world.0.lock().unwrap();
+        // 多开文档窗口：大一点的 sky 在后台，小一点的 moon 是前台（用户正在画的）
+        w.window = Some(ps(31, "sky.psd @ 50% (RGB/8)"));
+        w.others = vec![ps(32, "moon.psd @ 50% (RGB/8)")];
+        w.foreground = Some(32);
+        w.presence = Presence { input_idle_ms: 0, target_foreground: true, blocked_foreground: false };
+    }
+    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 300 };
+    let (svc, handle) = Service::new(cfg, opts, store.clone(), world.clone(), world.clone());
+    let name = format!("lapsit-test-windows-{}.sock", std::process::id());
+    ipc::serve(&name, handle).unwrap();
+    let svc_thread = std::thread::spawn(move || svc.run());
+    let mut c = Client::connect(&name).unwrap();
+
+    // 1. 自动开录选前台那个窗口（moon），不是最大的
+    let s = wait_for(&mut c, "自动开录", |s| s.state == RecState::Recording);
+    assert_eq!(s.artwork.as_ref().unwrap().name, "moon.psd");
+
+    // 2. 界面能列出两个窗口，前台的在第一个
+    match c.request(&Request::Windows { process: None }).unwrap() {
+        Response::Windows { windows } => {
+            assert_eq!(windows.len(), 2, "{windows:?}");
+            assert_eq!((windows[0].handle, windows[0].document.as_deref(), windows[0].foreground), (32, Some("moon.psd"), true));
+            assert_eq!((windows[1].handle, windows[1].document.as_deref(), windows[1].foreground), (31, Some("sky.psd"), false));
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // 3. 用户选了另一个窗口：结束当前会话，改录那张画
+    match c.request(&Request::Start { binding: None, window: Some(31) }).unwrap() {
+        Response::Status(s) => assert_eq!(s.artwork.unwrap().name, "sky.psd"),
+        other => panic!("{other:?}"),
+    }
+    let s = wait_for(&mut c, "换到 sky", |s| s.state == RecState::Recording && s.artwork.as_ref().is_some_and(|a| a.name == "sky.psd"));
+    assert_eq!(s.frames, 0, "新窗口从新会话开始");
+    let sky_session = s.session_id.clone();
+
+    // 4. 再选一次同一个窗口：不打断
+    assert!(matches!(c.request(&Request::Start { binding: None, window: Some(31) }).unwrap(), Response::Status(_)));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(wait_for(&mut c, "状态", |_| true).session_id, sky_session);
+
+    // 5. 选了已经关掉的窗口：报错，当前会话照常
+    assert!(matches!(
+        c.request(&Request::Start { binding: None, window: Some(999) }).unwrap(),
+        Response::Error { .. }
+    ));
+    assert_eq!(wait_for(&mut c, "状态", |_| true).session_id, sky_session);
+
+    // 6. 正在录的窗口关掉：会话结束（把窗口都关掉，免得又自动开录另一个）
+    {
+        let mut w = world.0.lock().unwrap();
+        w.window = None;
+        w.others.clear();
+    }
+    wait_for(&mut c, "窗口关掉后结束", |s| s.state == RecState::Idle);
+
+    assert_eq!(c.request(&Request::Shutdown).unwrap(), Response::Ok);
+    svc_thread.join().unwrap();
+
+    // 两个作品各一次会话
+    let arts = store.artworks().unwrap();
+    assert_eq!(arts.len(), 2);
+    let sky = arts.iter().find(|a| a.name == "sky.psd").unwrap();
+    let moon = arts.iter().find(|a| a.name == "moon.psd").unwrap();
+    assert_eq!(store.sessions(&sky.id).unwrap().len(), 1);
+    assert_eq!(store.sessions(&moon.id).unwrap().len(), 1);
+    assert!(store.sessions(&sky.id).unwrap()[0].closed);
+    assert!(store.sessions(&moon.id).unwrap()[0].closed);
+}
+
+#[test]
+fn other_apps_keep_biggest_window_when_dialog_is_foreground() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = Store::open(dir.path().join("store")).unwrap();
+    let world = Fake::default();
+    {
+        let mut w = world.0.lock().unwrap();
+        // Krita 开着画，前台是它的“另存为”对话框：不能把对话框当成画布
+        w.window = Some(TargetWindow { handle: 51, process: "krita.exe".into(), title: "[*]sky.kra - Krita".into() });
+        w.others = vec![TargetWindow { handle: 52, process: "krita.exe".into(), title: "Save As".into() }];
+        w.foreground = Some(52);
+        w.presence = Presence { input_idle_ms: 0, target_foreground: true, blocked_foreground: false };
+    }
+    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 300 };
+    let (svc, handle) = Service::new(Config::default(), opts, Arc::new(store), world.clone(), world.clone());
+    let name = format!("lapsit-test-dialog-{}.sock", std::process::id());
+    ipc::serve(&name, handle).unwrap();
+    let svc_thread = std::thread::spawn(move || svc.run());
+    let mut c = Client::connect(&name).unwrap();
+
+    let s = wait_for(&mut c, "自动开录", |s| s.state == RecState::Recording);
+    assert_eq!(s.artwork.as_ref().unwrap().name, "sky.kra");
+    assert_eq!(s.app.as_deref(), Some("krita.exe"));
+
+    assert_eq!(c.request(&Request::Shutdown).unwrap(), Response::Ok);
+    svc_thread.join().unwrap();
+}
+
+#[test]
 fn merged_artwork_keeps_recording_into_target() {
     let dir = tempfile::tempdir().unwrap();
     let (store, _) = Store::open(dir.path().join("store")).unwrap();

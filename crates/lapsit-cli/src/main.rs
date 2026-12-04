@@ -26,7 +26,14 @@ enum Cmd {
     /// 录制服务现在的状态
     Status,
     /// 开始录（不给绑定名就录第一个找得到的已绑定软件）
-    Start { binding: Option<String> },
+    Start {
+        binding: Option<String>,
+        /// 录哪个窗口（`lapsit windows` 里看句柄）；同一个软件开着多个文档窗口时用
+        #[arg(long)]
+        window: Option<u64>,
+    },
+    /// 列出已绑定软件现在开着的窗口
+    Windows,
     /// 停止录制
     Stop,
     /// 暂停
@@ -119,6 +126,18 @@ fn call(req: Request) -> anyhow::Result<()> {
     match c.request(&req)? {
         Response::Status(s) => print_status(&s),
         Response::Ok => println!("好"),
+        Response::Windows { windows } => {
+            for w in windows {
+                println!(
+                    "{:<12} {:<24} {}{}  {}",
+                    w.handle,
+                    w.document.as_deref().unwrap_or("-"),
+                    if w.foreground { "前台" } else { "    " },
+                    if w.document.is_some() { "" } else { "（没有文档）" },
+                    w.title
+                );
+            }
+        }
         Response::Error { message } => bail!(message),
         other => println!("{other:?}"),
     }
@@ -129,7 +148,8 @@ fn run(cli: Cli) -> anyhow::Result<()> {
     let data_dir = cli.data_dir.unwrap_or_else(default_data_dir);
     match cli.cmd {
         Cmd::Status => call(Request::Status),
-        Cmd::Start { binding } => call(Request::Start { binding }),
+        Cmd::Start { binding, window } => call(Request::Start { binding, window }),
+        Cmd::Windows => call(Request::Windows { process: None }),
         Cmd::Stop => call(Request::Stop),
         Cmd::Pause => call(Request::Pause),
         Cmd::Resume => call(Request::Resume),

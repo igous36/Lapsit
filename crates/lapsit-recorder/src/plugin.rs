@@ -8,7 +8,8 @@
 //! - 插件 → 服务：`{"type":"hello","ps_version":"..","plugin_version":".."}`，
 //!   `{"type":"frame","width":w,"height":h,"components":3|4,"doc_id":1,"doc_title":".."}` + 像素（RGB 或 RGBA，逐行紧排）
 //! - 服务 → 插件：`{"type":"config","min_interval_ms":2000,"max_edge":3072,"recorder_path":"C:\\..\\lapsit-recorder.exe"}`，
-//!   `{"type":"state","capturing":true}`（只有在录、没暂停时才取图，省 PS 的时间）
+//!   `{"type":"state","capturing":true,"doc_title":"sea.psd"}`（只有在录、没暂停时才取图；`doc_title` 是正在录的那个文档，
+//!   插件只发这张画的画面，切到别的画布时不发，多开文档窗口时不会串到一张作品里）
 //!
 //! `recorder_path` 是录制服务自己的位置，插件记下来，下次 PS 启动时连不上就用它把录制服务拉起来。
 
@@ -70,6 +71,9 @@ struct FrameHeader {
     width: u32,
     height: u32,
     components: u32,
+    /// 这张画是哪个文档。不带也能收（老版本插件）。
+    #[serde(default)]
+    doc_title: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -83,6 +87,9 @@ enum ToPlugin {
     },
     State {
         capturing: bool,
+        /// 正在录的文档名。插件只取这个文档；切到别的画布时不发帧。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        doc_title: Option<String>,
     },
 }
 
@@ -93,6 +100,8 @@ struct HubState {
     next_id: u64,
     /// 录 PS 并且用插件来源时，帧送到这里。
     sink: Option<FrameSink>,
+    /// 正在录的文档名：插件只发这张画，服务也只收这张画（多开文档窗口时防串帧）。
+    document: Option<String>,
 }
 
 /// 插件连接的共享状态。克隆出来的都指向同一份。
@@ -117,6 +126,27 @@ impl PluginHub {
     /// 插件现在该不该取图：在用插件来源录，而且没暂停。
     fn capturing(&self) -> bool {
         self.inner.lock().expect("锁").sink.as_ref().is_some_and(|s| s.wanted())
+    }
+
+    /// 现在录的是哪个文档。换作品、换窗口时由服务更新；`None` 表示还没定下来。
+    fn document(&self) -> Option<String> {
+        self.inner.lock().expect("锁").document.clone()
+    }
+
+    /// 服务开始录另一个窗口里的画时，告诉插件该取哪张。
+    pub fn set_document(&self, document: Option<&str>) {
+        let mut s = self.inner.lock().expect("锁");
+        s.document = document.map(str::to_string);
+    }
+
+    /// 插件发来的这张画是不是正在录的那个文档。
+    /// 服务还没定文档、或者插件没说是哪张（老版本插件）时照收。
+    fn accepts(&self, doc: Option<&str>) -> bool {
+        let s = self.inner.lock().expect("锁");
+        match (s.document.as_deref(), doc) {
+            (Some(want), Some(got)) => lapsit_core::artwork::same_document(want, got),
+            _ => true,
+        }
     }
 
     fn deliver(&self, frame: Frame) {
@@ -204,8 +234,10 @@ fn handle(stream: TcpStream, hub: &PluginHub, wire: Wire) -> anyhow::Result<()> 
 fn serve_conn(ws: &mut tungstenite::WebSocket<TcpStream>, hub: &PluginHub, id: u64, wire: Wire) -> anyhow::Result<()> {
     let recorder_path = std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned());
     send(ws, &ToPlugin::Config { min_interval_ms: wire.min_interval_ms, max_edge: wire.max_edge, recorder_path })?;
-    let mut told: Option<bool> = None;
+    let mut told: Option<(bool, Option<String>)> = None;
     let mut header: Option<FrameHeader> = None;
+    // 上一次因为不是正在录的文档而丢帧的文档名，同一张只记一行日志
+    let mut rejected: Option<String> = None;
     loop {
         // 又连上了一个新的插件（比如插件重载），旧连接就不用了
         if !hub.is_current(id) {
@@ -213,9 +245,10 @@ fn serve_conn(ws: &mut tungstenite::WebSocket<TcpStream>, hub: &PluginHub, id: u
             return Ok(());
         }
         let capturing = hub.capturing();
-        if told != Some(capturing) {
-            send(ws, &ToPlugin::State { capturing })?;
-            told = Some(capturing);
+        let document = hub.document();
+        if told.as_ref() != Some(&(capturing, document.clone())) {
+            send(ws, &ToPlugin::State { capturing, doc_title: document.clone() })?;
+            told = Some((capturing, document));
         }
         match ws.read() {
             Ok(Message::Text(t)) => match serde_json::from_str::<FromPlugin>(t.as_str()) {
@@ -227,6 +260,17 @@ fn serve_conn(ws: &mut tungstenite::WebSocket<TcpStream>, hub: &PluginHub, id: u
             },
             Ok(Message::Binary(data)) => {
                 let Some(h) = header.take() else { continue };
+                // 多开文档窗口时插件只看得到 PS 当前激活的那张画：不是正在录的这张就丢掉，
+                // 免得切换画布时把别的画布混进同一张作品（新插件会自己先挡住，这里是兜底）
+                if !hub.accepts(h.doc_title.as_deref()) {
+                    let got = h.doc_title.clone().unwrap_or_default();
+                    if rejected.as_deref() != Some(got.as_str()) {
+                        crate::log!("插件发来了别的画布（{got}）的画面，丢弃");
+                        rejected = Some(got);
+                    }
+                    continue;
+                }
+                rejected = None;
                 match to_frame(&h, &data) {
                     Ok(f) => hub.deliver(f),
                     Err(e) => crate::log!("插件发来的画面不对：{e}"),
@@ -263,7 +307,7 @@ fn to_frame(h: &FrameHeader, data: &[u8]) -> anyhow::Result<Frame> {
     Ok(Frame::new(w, hgt, PixelFormat::Rgba8, rgba)?)
 }
 
-fn is_photoshop(process: &str) -> bool {
+pub(crate) fn is_photoshop(process: &str) -> bool {
     process.eq_ignore_ascii_case("Photoshop.exe") || process.eq_ignore_ascii_case("Photoshop")
 }
 
@@ -326,6 +370,10 @@ impl<C: CaptureBackend> CaptureBackend for WithPlugin<C> {
         let inner = self.fallback.start(target, crop, interval_ms, sink)?;
         Ok(Box::new(WindowWhilePluginAway { inner, hub: self.hub.clone() }))
     }
+
+    fn set_document(&self, document: Option<&str>) {
+        self.hub.set_document(document);
+    }
 }
 
 #[cfg(test)]
@@ -334,11 +382,11 @@ mod tests {
 
     #[test]
     fn rgb_and_rgba_become_frames() {
-        let f = to_frame(&FrameHeader { width: 2, height: 1, components: 3 }, &[1, 2, 3, 4, 5, 6]).unwrap();
+        let f = to_frame(&FrameHeader { width: 2, height: 1, components: 3, doc_title: None }, &[1, 2, 3, 4, 5, 6]).unwrap();
         assert_eq!((f.width, f.height, f.format), (2, 1, PixelFormat::Rgba8));
         assert_eq!(f.rgb_at(1, 0), [4, 5, 6]);
         // 全透明 → 白，半透明黑 → 灰，不透明照旧
-        let f = to_frame(&FrameHeader { width: 3, height: 1, components: 4 }, &[9, 9, 9, 0, 0, 0, 0, 128, 10, 20, 30, 255]).unwrap();
+        let f = to_frame(&FrameHeader { width: 3, height: 1, components: 4, doc_title: None }, &[9, 9, 9, 0, 0, 0, 0, 128, 10, 20, 30, 255]).unwrap();
         assert_eq!(f.rgb_at(0, 0), [255, 255, 255]);
         assert_eq!(f.rgb_at(1, 0), [127, 127, 127]);
         assert_eq!(f.rgb_at(2, 0), [10, 20, 30]);
@@ -346,9 +394,9 @@ mod tests {
 
     #[test]
     fn bad_frames_are_rejected() {
-        assert!(to_frame(&FrameHeader { width: 2, height: 2, components: 3 }, &[0; 11]).is_err());
-        assert!(to_frame(&FrameHeader { width: 0, height: 2, components: 3 }, &[]).is_err());
-        assert!(to_frame(&FrameHeader { width: 1, height: 1, components: 2 }, &[0, 0]).is_err());
-        assert!(to_frame(&FrameHeader { width: 20000, height: 20000, components: 3 }, &[]).is_err());
+        assert!(to_frame(&FrameHeader { width: 2, height: 2, components: 3, doc_title: None }, &[0; 11]).is_err());
+        assert!(to_frame(&FrameHeader { width: 0, height: 2, components: 3, doc_title: None }, &[]).is_err());
+        assert!(to_frame(&FrameHeader { width: 1, height: 1, components: 2, doc_title: None }, &[0, 0]).is_err());
+        assert!(to_frame(&FrameHeader { width: 20000, height: 20000, components: 3, doc_title: None }, &[]).is_err());
     }
 }

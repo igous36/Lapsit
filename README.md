@@ -14,6 +14,7 @@ Artikit 的延时录制模块：画画时在后台安静地录，只存画面有
 一个轻量的桌面应用（Tauri，安装包几 MB，不含 ffmpeg），装上就能用，不需要 Artikit：
 
 - **录制**：显示录制服务在录哪张画、活跃时长、帧数、画面来源和最新一帧；暂停 / 继续 / 停止，撤回最近 1、5、10 分钟。
+  同一个软件多开文档窗口时，开始录制前会让你选录哪个窗口；录制中也能“改录其他窗口”，只录所选窗口里的画布，切到别的画布不会混进来。
 - **作品**：作品网格（封面、活跃时长、帧数、占用）；点进去拖动回看、播放，看每次录制记录；重命名、合并到另一张作品
   （没保存的文档后来存成文件、被认成两张画时用，以后再录到它也会接过去）、删除作品或某一次录制。
 - **导出**：MP4 / GIF；目标时长或倍速；画幅（原始、16:9、9:16、1:1、4:5）、长边、帧率、首尾停留、留白模糊或纯色、时间范围；
@@ -78,6 +79,8 @@ cargo build --release
 # 打开 Photoshop 和一个文档，画几笔
 .\target\release\lapsit.exe status
 .\target\release\lapsit.exe watch          # 实时看存帧和暂停
+.\target\release\lapsit.exe windows        # 已绑定软件开着的窗口（多开文档窗口时用）
+.\target\release\lapsit.exe start --window 123456   # 录指定窗口
 .\target\release\lapsit.exe artworks
 .\target\release\lapsit.exe export <作品 id 或文件名> -o out.mp4 --target 30 --aspect 9:16
 .\target\release\lapsit.exe shutdown
@@ -121,6 +124,10 @@ Photoshop 不是用 Creative Cloud 装的话，上面两种都会失败（找不
 
 设置在 `%LOCALAPPDATA%\Artikit\Lapsit\config.json`：帧仓库位置 `store_dir`、绑定的软件和画布区域 `bindings[].crop`
 （相对窗口的 0–1 坐标，不设就录整个窗口）、空闲多久暂停、黑名单应用、插件 `plugin.enabled` / `plugin.max_edge`（插件取图的长边上限，默认 3072）等。
+
+同一个软件开着多个文档窗口时（PS 关掉“以选项卡方式打开文档”，或者 Window → 新建窗口），自动录制默认选前台的文档窗口；
+也可以自己选：桌面应用在录制页点“开始录制”时选，命令行用 `lapsit windows` 看句柄、`lapsit start --window` 指定。
+录 PS 时插件只取所选窗口里的那张画，切到别的画布不会把它的帧混进来。
 
 ## 开发
 

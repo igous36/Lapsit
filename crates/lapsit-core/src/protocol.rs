@@ -13,8 +13,19 @@ pub const SOCKET_NAME: &str = "artikit-lapsit-recorder.sock";
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Request {
     Status,
-    /// 开始录。`binding` 是绑定名，不给就录第一个找得到窗口的已绑定软件。
-    Start { binding: Option<String> },
+    /// 开始录。`binding` 是绑定名，不给就录第一个找得到窗口的已绑定软件；
+    /// `window` 指定窗口句柄（同一个软件开着多个文档窗口时，用 [`Request::Windows`] 里选的那个）。
+    Start {
+        binding: Option<String>,
+        #[serde(default)]
+        window: Option<u64>,
+    },
+    /// 列出已绑定软件现在开着的窗口，供用户选择录哪一个。
+    Windows {
+        /// 只看这个进程的窗口；不给就列出所有已绑定软件的窗口。
+        #[serde(default)]
+        process: Option<String>,
+    },
     Stop,
     Pause,
     Resume,
@@ -26,6 +37,22 @@ pub enum Request {
     Subscribe,
     /// 退出录制服务（先正常结束会话）。
     Shutdown,
+}
+
+/// 已绑定软件现在开着的一个窗口，用户从里面选录哪一个。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowInfo {
+    /// 窗口句柄（HWND 的数值），选好以后放进 [`Request::Start`] 的 `window`。
+    pub handle: u64,
+    pub process: String,
+    /// 窗口现在的标题。
+    pub title: String,
+    /// 从标题认出的文档名；认不出（软件主页、面板、对话框）是 `None`。
+    #[serde(default)]
+    pub document: Option<String>,
+    /// 现在是不是前台窗口。同一个软件开着多个文档窗口时，这个就是用户正在画的那个。
+    #[serde(default)]
+    pub foreground: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -71,6 +98,8 @@ pub enum Event {
 pub enum Response {
     Ok,
     Status(Status),
+    /// [`Request::Windows`] 的结果，认得出文档的窗口在前，前台窗口排最前。
+    Windows { windows: Vec<WindowInfo> },
     Frame { path: Option<String>, thumb_path: Option<String>, t_ms: Option<u64> },
     Event(Event),
     Error { message: String },
@@ -84,7 +113,14 @@ mod tests {
     #[test]
     fn wire_format() {
         let r: Request = serde_json::from_str(r#"{"cmd":"start","binding":null}"#).unwrap();
-        assert_eq!(r, Request::Start { binding: None });
+        assert_eq!(r, Request::Start { binding: None, window: None });
+        // 选了窗口：带上句柄
+        let r: Request = serde_json::from_str(r#"{"cmd":"start","binding":"Photoshop","window":12345}"#).unwrap();
+        assert_eq!(r, Request::Start { binding: Some("Photoshop".into()), window: Some(12345) });
+        let r: Request = serde_json::from_str(r#"{"cmd":"windows","process":"Photoshop.exe"}"#).unwrap();
+        assert_eq!(r, Request::Windows { process: Some("Photoshop.exe".into()) });
+        let r: Request = serde_json::from_str(r#"{"cmd":"windows"}"#).unwrap();
+        assert_eq!(r, Request::Windows { process: None });
         let r: Request = serde_json::from_str(r#"{"cmd":"drop_recent","minutes":5}"#).unwrap();
         assert_eq!(r, Request::DropRecent { minutes: 5 });
 
@@ -105,5 +141,11 @@ mod tests {
         assert!(json.contains(r#""state":{"kind":"paused","reason":"no_input"}"#), "{json}");
         let back: Response = serde_json::from_str(&json).unwrap();
         assert_eq!(back, Response::Event(Event::State(s)));
+
+        // 窗口列表
+        let w = WindowInfo { handle: 42, process: "Photoshop.exe".into(), title: "sea.psd @ 50% (RGB/8)".into(), document: Some("sea.psd".into()), foreground: true };
+        let json = serde_json::to_string(&Response::Windows { windows: vec![w.clone()] }).unwrap();
+        assert!(json.contains(r#""type":"windows""#), "{json}");
+        assert_eq!(serde_json::from_str::<Response>(&json).unwrap(), Response::Windows { windows: vec![w] });
     }
 }
