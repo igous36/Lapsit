@@ -93,6 +93,7 @@ pub fn run() {
             library::store_usage,
             export::export_estimate,
             export::export_default_path,
+            export::export_dir_get,
             export::export_start,
             export::export_cancel,
             ffmpeg_setup::ffmpeg_info,

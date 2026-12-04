@@ -1,6 +1,6 @@
 // 设置页。录制服务的设置改了马上存；录制服务在待机时自动重启让它生效，在录制时提示稍后重启。
 
-import { api, errText, type Binding, type Config, type ConfigView, type FfmpegInfo, type PluginStatus, type Prefs } from '../api';
+import { api, errText, type Binding, type Config, type ConfigView, type ExportDir, type FfmpegInfo, type PluginStatus, type Prefs } from '../api';
 import { button, el, I, iconButton, segmented, select, toggle } from '../dom';
 import { appName, bytes } from '../format';
 import { confirmDialog, toast } from '../overlay';
@@ -10,6 +10,7 @@ import type { View } from '../main';
 import { pickCrop } from './crop';
 import { autoUpdateTurnedOn, startUpdate, updater } from '../update';
 import { aboutUpdateLine } from '../update-labels';
+import { installPlugin, onPluginChange, pluginError } from '../plugin';
 
 declare const __APP_VERSION__: string;
 
@@ -20,9 +21,9 @@ export class SettingsView implements View {
   private v: ConfigView | null = null;
   private ff: FfmpegInfo | null = null;
   private plugin: PluginStatus | null = null;
-  /** 上次安装插件失败的原因（安装脚本写的哪一步、为什么） */
-  private pluginError: string | null = null;
-  private prefs: Prefs = { ffmpegPath: null, closeToTray: false, autoUpdate: true };
+  private exportDir: ExportDir | null = null;
+  private prefs: Prefs = { ffmpegPath: null, closeToTray: false, autoUpdate: true, exportDir: null, pluginPromptDismissed: null };
+  private unsubPlugin: (() => void) | null = null;
   private autostart = false;
   private usage = 0;
   private unsub: (() => void) | null = null;
@@ -37,6 +38,8 @@ export class SettingsView implements View {
   show(): void {
     void this.load();
     this.unsubUpdate = updater.subscribe(() => this.renderSection('update'));
+    // 启动时的提示里装好了插件：刷新状态
+    this.unsubPlugin = onPluginChange(() => void this.refreshPlugin());
     let lastKind = '';
     this.unsub = subscribe((s) => {
       const k = `${s.running}|${s.status?.state.kind}`;
@@ -53,6 +56,13 @@ export class SettingsView implements View {
     this.unsub = null;
     this.unsubUpdate?.();
     this.unsubUpdate = null;
+    this.unsubPlugin?.();
+    this.unsubPlugin = null;
+  }
+
+  private async refreshPlugin(): Promise<void> {
+    this.plugin = await api.pluginStatus().catch(() => this.plugin);
+    this.renderSection('plugin');
   }
 
   private async load(): Promise<void> {
@@ -66,6 +76,10 @@ export class SettingsView implements View {
     // 慢一点的放后面
     void api.ffmpegInfo().then((f) => {
       this.ff = f;
+      this.renderSection('ffmpeg');
+    });
+    void api.exportDir().then((d) => {
+      this.exportDir = d;
       this.renderSection('ffmpeg');
     });
     void api.pluginStatus().then((p) => {
@@ -145,7 +159,7 @@ export class SettingsView implements View {
       this.section('pause', '自动暂停', '仅记录有效绘制时间，暂停时段不计入活跃时长。'),
       this.section('storage', '帧仓库与画质'),
       this.section('plugin', 'Photoshop 插件', '直接读取画布合成图像，不含界面元素，不受缩放与平移影响。'),
-      this.section('ffmpeg', 'ffmpeg', '视频编码组件，仅在导出时调用。'),
+      this.section('ffmpeg', '导出', '导出视频的默认位置与编码组件。'),
       this.section('update', '更新'),
       this.section('general', '常规'),
     );
@@ -420,20 +434,9 @@ export class SettingsView implements View {
     const st = !p ? '检查中' : !p.available ? '安装包未包含插件' : p.installed === 'current' ? `已安装 · v${p.installedVersion}` : p.installed === 'outdated' ? `可更新 · 当前 v${p.installedVersion}` : '未安装';
     const install = button(p?.installed === 'outdated' ? '更新插件' : p?.installed === 'current' ? '重新安装' : '安装插件', p?.installed === 'current' ? 'secondary' : 'primary', I.download);
     install.disabled = !p?.available;
-    install.addEventListener('click', async () => {
+    install.addEventListener('click', () => {
       install.disabled = true;
-      try {
-        await api.installPlugin();
-        this.pluginError = null;
-        this.plugin = await api.pluginStatus();
-        toast('插件已安装。重启 Photoshop 后，可在“增效工具 → Lapsit”中打开。');
-      } catch (e) {
-        const msg = errText(e);
-        // 用户在 UAC 里点了“否”不算失败，不留提示
-        this.pluginError = msg.startsWith('已取消') ? null : msg;
-        toast(msg, undefined, 8000);
-      }
-      this.renderSection('plugin');
+      void installPlugin();
     });
     const actions = el('div', { class: 'inline' }, [install]);
     const maxEdge = select(
@@ -452,7 +455,9 @@ export class SettingsView implements View {
     const rows = [
       this.row('插件', actions, `${st}。要求 Photoshop 2023（24.2）及以上版本。安装需要管理员权限，重启 Photoshop 后生效。插件随 Photoshop 启动录制服务。`),
     ];
-    if (this.pluginError) {
+    if (p) rows.push(this.row('本机 Photoshop', null, p.photoshop.length ? p.photoshop.join('、') : '未检测到受支持的 Photoshop'));
+    const err = pluginError();
+    if (err) {
       // 装不上时给手动安装的路：打开插件文件夹，用管理员 PowerShell 运行里面的 install-sideload.ps1
       const links = el('div', { class: 'inline' });
       for (const [what, label] of [
@@ -467,7 +472,7 @@ export class SettingsView implements View {
         this.row(
           '安装失败',
           links,
-          `${this.pluginError}\n手动安装：以管理员身份打开 PowerShell，进入插件文件夹后运行 powershell -NoProfile -ExecutionPolicy Bypass -File .\\install-sideload.ps1 -Recorder ..\\lapsit-recorder.exe`,
+          `${err}\n手动安装：以管理员身份打开 PowerShell，进入插件文件夹后运行 powershell -NoProfile -ExecutionPolicy Bypass -File .\\install-sideload.ps1 -Recorder ..\\lapsit-recorder.exe`,
         ),
       );
     }
@@ -531,9 +536,42 @@ export class SettingsView implements View {
     }
     const hw = (f?.encoders ?? []).filter((e) => e !== 'libx264' && e !== 'gif');
     return [
+      this.exportDirRow(),
       this.row('ffmpeg', actions, f?.path ? `${status}\n${f.path}` : `${status}。下载来源为 gyan.dev essentials 版本（GPL，含 libx264 与硬件编码器），下载后校验 SHA-256。`),
       f?.path ? this.row('可用编码器', null, `${hw.length ? `硬件：${hw.join('、')}；` : ''}软件：libx264。导出时优先使用硬件编码，失败时自动切换至软件编码。`) : el('span'),
     ];
+  }
+
+  private exportDirRow(): HTMLElement {
+    const d = this.exportDir;
+    const actions = el('div', { class: 'inline' });
+    const open = el('button', { type: 'button', class: 'link' }, ['打开']);
+    open.addEventListener('click', () => void api.openLocation('export').catch((e) => toast(errText(e))));
+    const change = button('更改位置', 'secondary', I.folder);
+    change.addEventListener('click', async () => {
+      const { open: pick } = await import('@tauri-apps/plugin-dialog');
+      const dir = await pick({ directory: true, title: '选择默认导出位置', defaultPath: d?.path }).catch(() => null);
+      if (!dir || typeof dir !== 'string') return;
+      await this.setExportDir(dir);
+    });
+    actions.append(open, change);
+    if (d?.custom) {
+      const reset = el('button', { type: 'button', class: 'link' }, ['恢复默认']);
+      reset.addEventListener('click', () => void this.setExportDir(null));
+      actions.append(reset);
+    }
+    return this.row('默认导出位置', actions, d ? `${d.path}${d.custom ? '' : '（默认）'}` : '检查中');
+  }
+
+  private async setExportDir(dir: string | null): Promise<void> {
+    this.prefs.exportDir = dir;
+    try {
+      await api.setPrefs(this.prefs);
+      this.exportDir = await api.exportDir();
+    } catch (e) {
+      toast(errText(e));
+    }
+    this.renderSection('ffmpeg');
   }
 
   private generalRows(): HTMLElement[] {
