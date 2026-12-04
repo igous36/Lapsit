@@ -19,7 +19,7 @@ $step = "检查管理员权限"
 try {
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw "没有管理员权限，请用“以管理员身份运行”的 PowerShell 运行"
+        throw "没有管理员权限，请用管理员身份运行的 PowerShell 运行"
     }
 
     $step = "读取插件文件"
