@@ -302,7 +302,7 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
       });
     case 'recorder_call': {
       const req = args.req as Request;
-      // 多开文档窗口时，录制页会让用户选录哪个
+      // 多开文档窗口时，主窗口会让用户选录哪个
       if (req.cmd === 'windows') {
         return r({
           type: 'windows',

@@ -35,7 +35,7 @@ export class AppsPanel {
       el('div', { class: 'panel__label' }, ['添加软件']),
       name,
       el('div', { class: 'app-add__row' }, [proc, add]),
-      el('p', { class: 'panel__hint' }, ['进程名见任务管理器“详细信息”页。']),
+      el('p', { class: 'panel__hint' }, ['进程名见任务管理器“详细信息”页。同一个软件多开文档窗口时，点主窗口的“开始录制”会让你选录哪个窗口。']),
     ]);
     this.root.append(
       el('div', { class: 'panel__head' }, [el('h2', {}, ['绘画软件']), el('span', { class: 'panel__sub' }, ['打开文档时自动开始录制'])]),
