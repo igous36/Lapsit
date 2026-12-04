@@ -5,7 +5,7 @@
 //   主体     左边竖向图标栏（作品 / 绘画软件 / 设置），右边是当前页：作品列表或绑定的绘画软件
 // 作品详情（回看、导出）和设置各开一个窗口（windows.ts）。
 
-import { api, emitAll, errText, fileSrc, listen, type ArtworkSummary, type Snapshot } from './api';
+import { api, emitAll, errText, fileSrc, listen, recorderWindows, type ArtworkSummary, type Snapshot, type WindowInfo } from './api';
 import { button, el, I, iconButton, svgIcon } from './dom';
 import { appName, count, duration, durationWords, relativeDay, sourceName } from './format';
 import { confirmDialog, pickDialog, toast } from './overlay';
@@ -240,7 +240,7 @@ export class Strip {
     }
     if (!s || s.state.kind === 'idle') {
       const b = button('开始录制', 'secondary', I.record);
-      b.addEventListener('click', this.act(() => api.call({ cmd: 'start', binding: null })));
+      b.addEventListener('click', this.act(() => this.startPicked()));
       return [b];
     }
     const paused = s.state.kind === 'paused';
@@ -248,9 +248,52 @@ export class Strip {
     toggleBtn.addEventListener('click', this.act(() => api.call({ cmd: paused ? 'resume' : 'pause' })));
     const stop = button('停止', 'secondary', I.stop);
     stop.addEventListener('click', this.act(() => api.call({ cmd: 'stop' }), '录制已停止，当前文档不会立即重新开始录制'));
+    // 多开文档窗口时换录另一个窗口（当前会话结束，从新窗口重新开始）
+    const other = iconButton(I.restore, '改录其他窗口', 'icon-btn--plain');
+    other.addEventListener('click', this.act(() => this.switchWindow()));
     const undo = iconButton(I.undo, '删除最近录制的帧', 'icon-btn--plain');
     undo.addEventListener('click', () => void this.dropRecent());
-    return [toggleBtn, stop, undo];
+    return [toggleBtn, stop, other, undo];
+  }
+
+  /** 开始录制：同一个软件开着多个文档窗口时，先让用户选录哪一个 */
+  private async startPicked(): Promise<void> {
+    let docs: WindowInfo[] = [];
+    try {
+      docs = (await recorderWindows()).filter((w) => w.document);
+    } catch {
+      /* 录制服务没运行或不认这个请求：让它自己找 */
+    }
+    if (docs.length <= 1) {
+      await api.call({ cmd: 'start', binding: null, window: docs[0]?.handle ?? null });
+      return;
+    }
+    const handle = await this.pickWindow(docs, '开始录制');
+    if (handle != null) await api.call({ cmd: 'start', binding: null, window: handle });
+  }
+
+  /** 换录另一个窗口：当前会话结束，从新窗口重新开始 */
+  private async switchWindow(): Promise<void> {
+    const docs = (await recorderWindows()).filter((w) => w.document);
+    if (docs.length < 2) {
+      toast('只有一个打开的文档窗口');
+      return;
+    }
+    const handle = await this.pickWindow(docs, '改录这个窗口');
+    if (handle != null) await api.call({ cmd: 'start', binding: null, window: handle });
+  }
+
+  private pickWindow(docs: WindowInfo[], ok: string): Promise<number | null> {
+    return pickDialog<number>({
+      title: '选择要录制的窗口',
+      message: '同时开着多个文档窗口。录制只包含所选窗口里的画布，之后切换到别的画布不会混进来。',
+      items: docs.map((w) => ({
+        value: w.handle,
+        label: w.document ?? w.title,
+        sub: `${appName(w.process)}${w.foreground ? ' · 当前窗口' : ''}`,
+      })),
+      ok,
+    });
   }
 
   private async dropRecent(): Promise<void> {
