@@ -19,9 +19,9 @@ function modal(title: string, body: (Node | string)[], actions: HTMLElement[], w
   return { close, root: scrim };
 }
 
-export function confirmDialog(opts: { title: string; message: string; ok: string; danger?: boolean }): Promise<boolean> {
+export function confirmDialog(opts: { title: string; message: string; ok: string; cancel?: string; danger?: boolean }): Promise<boolean> {
   return new Promise((resolve) => {
-    const cancel = button('取消', 'secondary');
+    const cancel = button(opts.cancel ?? '取消', 'secondary');
     const ok = button(opts.ok, opts.danger ? 'danger' : 'primary');
     const m = modal(opts.title, [el('p', {}, [opts.message])], [cancel, ok]);
     const done = (v: boolean) => {

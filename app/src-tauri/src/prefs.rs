@@ -11,11 +11,15 @@ pub struct Prefs {
     pub close_to_tray: bool,
     /// 启动时自动检查更新（默认开；只查不下载，见 src/updater.ts）
     pub auto_update: bool,
+    /// 导出视频的默认文件夹（没设就是“视频\Lapsit”，见 export::export_dir）
+    pub export_dir: Option<String>,
+    /// 启动时提示安装 PS 插件，用户选了“暂不安装”时记下当时的插件版本，同一版本不再提示
+    pub plugin_prompt_dismissed: Option<String>,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { ffmpeg_path: None, close_to_tray: false, auto_update: true }
+        Prefs { ffmpeg_path: None, close_to_tray: false, auto_update: true, export_dir: None, plugin_prompt_dismissed: None }
     }
 }
 
@@ -52,5 +56,6 @@ mod tests {
         let p: Prefs = serde_json::from_str(r#"{"ffmpegPath":null,"closeToTray":true}"#).unwrap();
         assert!(p.auto_update);
         assert!(p.close_to_tray);
+        assert!(p.export_dir.is_none() && p.plugin_prompt_dismissed.is_none());
     }
 }

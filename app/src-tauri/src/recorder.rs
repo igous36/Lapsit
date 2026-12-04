@@ -108,7 +108,7 @@ fn watch_once(app: &AppHandle) -> bool {
 /// 发一个请求，等回复
 pub fn call(req: &Request) -> Result<Response, String> {
     let mut c = Client::connect(SOCKET_NAME).map_err(|_| "录制服务未运行".to_string())?;
-    match c.request(req).map_err(|e| format!("录制服务没有响应：{e}"))? {
+    match c.request(req).map_err(|e| format!("录制服务无响应：{e}"))? {
         Response::Error { message } => Err(message),
         r => Ok(r),
     }
@@ -137,7 +137,7 @@ pub fn ensure_not_recording(app: &AppHandle, artwork_id: &str) -> Result<(), Str
         .and_then(|s| s.artwork.as_ref().map(|a| a.id == artwork_id))
         .unwrap_or(false);
     if busy {
-        return Err("正在录制这张作品，请先停止录制".into());
+        return Err("该作品正在录制，请先停止录制".into());
     }
     Ok(())
 }
@@ -147,7 +147,7 @@ pub fn launch() -> Result<(), String> {
     if is_running() {
         return Ok(());
     }
-    let exe = paths::recorder_exe().ok_or("找不到 lapsit-recorder.exe，请重新安装 Lapsit")?;
+    let exe = paths::recorder_exe().ok_or("未找到 lapsit-recorder.exe，请重新安装 Lapsit")?;
     let mut cmd = std::process::Command::new(&exe);
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(windows)]
@@ -165,7 +165,7 @@ pub fn launch() -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err("录制服务启动后没有响应，详情见录制日志".into())
+    Err("录制服务启动后无响应，详见录制日志".into())
 }
 
 /// 退出录制服务并等它真的退出
@@ -180,7 +180,7 @@ pub fn shutdown_and_wait() -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err("录制服务没有退出".into())
+    Err("录制服务未能退出".into())
 }
 
 #[tauri::command]
@@ -196,7 +196,7 @@ pub fn recorder_snapshot(app: AppHandle) -> Snapshot {
 #[tauri::command]
 pub async fn recorder_call(req: Request) -> Result<Response, String> {
     if matches!(req, Request::Subscribe) {
-        return Err("不支持".into());
+        return Err("当前系统不支持".into());
     }
     tauri::async_runtime::spawn_blocking(move || call(&req)).await.map_err(|e| e.to_string())?
 }

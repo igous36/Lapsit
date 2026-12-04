@@ -188,7 +188,7 @@ export class ExportSheet {
             this.change({ mode: v as Saved['mode'] });
             renderLength();
           },
-          '时长方式',
+          '时长模式',
         ),
         s.mode === 'target'
           ? el('div', { class: 'inline' }, [
@@ -203,7 +203,7 @@ export class ExportSheet {
               ),
               numberInput(s.target, 3, 600, 1, (v) => this.change({ target: v }), '自定义时长', '秒'),
             ])
-          : el('div', { class: 'inline' }, [numberInput(s.speed, 2, 2000, 1, (v) => this.change({ speed: v }), '倍速', '×'), el('span', { class: 'muted' }, ['按活跃时长压缩'])]),
+          : el('div', { class: 'inline' }, [numberInput(s.speed, 2, 2000, 1, (v) => this.change({ speed: v }), '倍速', '×'), el('span', { class: 'muted' }, ['按活跃时长计算'])]),
       );
     };
     renderLength();
@@ -215,7 +215,7 @@ export class ExportSheet {
       fillCtl.replaceChildren(
         segmented(
           [
-            { value: 'blur', label: '模糊画面' },
+            { value: 'blur', label: '模糊背景' },
             { value: 'color', label: '纯色' },
           ],
           s.fill,
@@ -271,7 +271,7 @@ export class ExportSheet {
           '格式',
         ),
       ),
-      this.row('时长', lengthCtl, '首尾停留计入目标时长'),
+      this.row('时长', lengthCtl, '包含首尾停留时间'),
       this.row(
         '画幅',
         segmented(
@@ -295,7 +295,7 @@ export class ExportSheet {
           (v) => this.change({ longEdge: v === 0 ? null : v }),
           '输出长边',
         ),
-        gif ? 'GIF 建议 480–720' : undefined,
+        gif ? 'GIF 建议 480–720 像素' : undefined,
       ),
       this.row(
         '帧率',
@@ -310,20 +310,20 @@ export class ExportSheet {
       this.row(
         '首尾',
         el('div', { class: 'inline' }, [
-          el('span', { class: 'muted' }, ['开头成图']),
-          numberInput(s.holdStart, 0, 10, 0.5, (v) => this.change({ holdStart: v }), '开头成图秒数', '秒'),
-          el('span', { class: 'muted' }, ['结尾停留']),
-          numberInput(s.holdEnd, 0, 10, 0.5, (v) => this.change({ holdEnd: v }), '结尾停留秒数', '秒'),
+          el('span', { class: 'muted' }, ['片头成图']),
+          numberInput(s.holdStart, 0, 10, 0.5, (v) => this.change({ holdStart: v }), '片头成图秒数', '秒'),
+          el('span', { class: 'muted' }, ['片尾停留']),
+          numberInput(s.holdEnd, 0, 10, 0.5, (v) => this.change({ holdEnd: v }), '片尾停留秒数', '秒'),
         ]),
       ),
-      this.row('留白', fillCtl, '画幅和画面比例不同时'),
+      this.row('留白', fillCtl, '画幅与画面比例不同时'),
       this.row('范围', el('div', { class: 'stack' }, [startIn, endIn, rangeText])),
       this.row(
         '选项',
         el('div', { class: 'stack' }, [
-          el('label', { class: 'check-row' }, [toggle(s.skipJumps, (v) => this.change({ skipJumps: v }), '跳过视图跳动帧'), '跳过缩放、平移造成的跳动帧']),
+          el('label', { class: 'check-row' }, [toggle(s.skipJumps, (v) => this.change({ skipJumps: v }), '跳过视图跳变帧'), '跳过缩放、平移产生的视图跳变帧']),
           el('label', { class: 'check-row' }, [toggle(s.earlyDense, (v) => this.change({ earlyDense: v }), '起稿阶段更细'), '起稿阶段保留更多帧']),
-          gif ? null : el('label', { class: 'check-row' }, [toggle(s.software, (v) => this.change({ software: v }), '仅软件编码'), '仅用软件编码（不使用显卡）']),
+          gif ? null : el('label', { class: 'check-row' }, [toggle(s.software, (v) => this.change({ software: v }), '仅软件编码'), '仅使用软件编码（不使用 GPU）']),
         ]),
       ),
       this.row('保存到', el('div', { class: 'inline inline--fill' }, [outInput, pick])),
@@ -336,7 +336,7 @@ export class ExportSheet {
       dl.disabled = !this.ff?.canDownload;
       dl.addEventListener('click', () => void this.downloadFfmpeg(dl));
       this.foot.replaceChildren(
-        el('p', { class: 'notice' }, ['导出需要 ffmpeg。可以下载（只需一次），或在设置里指定已安装的 ffmpeg.exe。']),
+        el('p', { class: 'notice' }, ['导出需要 ffmpeg。可在此下载（仅需一次），或在设置中指定已安装的 ffmpeg.exe。']),
         el('div', { class: 'sheet__actions' }, [dl]),
       );
       return;
@@ -373,7 +373,7 @@ export class ExportSheet {
     const pct = el('span', { class: 'mono' }, ['0%']);
     const cancel = button('取消', 'secondary');
     cancel.addEventListener('click', () => void api.cancelExport());
-    this.foot.replaceChildren(el('div', { class: 'progress-row' }, [bar, pct]), el('div', { class: 'sheet__actions' }, [el('span', { class: 'muted' }, ['导出中，可以继续画画']), cancel]));
+    this.foot.replaceChildren(el('div', { class: 'progress-row' }, [bar, pct]), el('div', { class: 'sheet__actions' }, [el('span', { class: 'muted' }, ['导出在后台进行，不影响绘制']), cancel]));
     try {
       await api.startExport(this.request(), this.out);
     } catch (e) {
@@ -399,14 +399,14 @@ export class ExportSheet {
     open.addEventListener('click', () => void api.openMedia(p.path).catch((e) => toast(errText(e))));
     const reveal = button('在文件夹中显示', 'secondary', I.folder);
     reveal.addEventListener('click', () => void api.reveal(p.path).catch((e) => toast(errText(e))));
-    const again = el('button', { type: 'button', class: 'link' }, ['再导出一个版本']);
+    const again = el('button', { type: 'button', class: 'link' }, ['导出其他版本']);
     again.addEventListener('click', async () => {
       if (this.d) this.out = await api.defaultExportPath(this.d.summary.name, this.s.format);
       this.renderForm();
       this.renderFoot();
       this.scheduleEstimate();
     });
-    const enc = p.encoder === 'libx264' ? '软件编码' : p.encoder === 'gif' ? 'GIF' : `显卡编码（${p.encoder}）`;
+    const enc = p.encoder === 'libx264' ? '软件编码' : p.encoder === 'gif' ? 'GIF' : `硬件编码（${p.encoder}）`;
     this.foot.replaceChildren(
       el('p', { class: 'done' }, [el('strong', {}, ['导出完成']), ` · ${bytes(p.bytes)} · ${enc}`]),
       el('p', { class: 'path', title: p.path }, [p.path]),
