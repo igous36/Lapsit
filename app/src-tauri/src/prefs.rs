@@ -15,11 +15,15 @@ pub struct Prefs {
     pub export_dir: Option<String>,
     /// 启动时提示安装 PS 插件，用户选了“暂不安装”时记下当时的插件版本，同一版本不再提示
     pub plugin_prompt_dismissed: Option<String>,
+    /// 主窗口置顶
+    pub always_on_top: bool,
+    /// 上次是深色：新窗口和下次启动先用深色底，避免闪一下浅灰（见 windows.rs）
+    pub dark_hint: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { ffmpeg_path: None, close_to_tray: false, auto_update: true, export_dir: None, plugin_prompt_dismissed: None }
+        Prefs { ffmpeg_path: None, close_to_tray: false, auto_update: true, export_dir: None, plugin_prompt_dismissed: None, always_on_top: false, dark_hint: false }
     }
 }
 
