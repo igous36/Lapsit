@@ -1,12 +1,13 @@
 // 浏览器里调界面用的假后端（npm run dev 后直接用浏览器打开）。桌面版不会加载这个文件。
 // 地址参数：?state=recording|paused|idle|off 录制状态，?ffmpeg=0 没有 ffmpeg，?empty 没有作品，
-// ?update 有新版本（?update=fail 下载失败）。
+// ?update 有新版本（?update=fail 下载失败），?plugin=fail 插件安装失败。
 // 画面是用 canvas 现画的：每张作品一条“越画越完整”的插画。
 
 import type { ArtworkDetail, ArtworkSummary, Config, ExportRequest, FrameRow, SessionRow, Snapshot, Status } from './api';
 import type { UpdateHandle } from './updater';
 
 const q = new URLSearchParams(location.search);
+const mockPrefs: { exportDir: string | null; [k: string]: unknown } = { ffmpegPath: null, closeToTray: false, autoUpdate: true, exportDir: null, pluginPromptDismissed: null };
 const stateParam = q.get('state') ?? 'recording';
 const empty = q.has('empty');
 const HOUR = 3_600_000;
@@ -245,7 +246,7 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
       return r({ total: a.frames, used: Math.min(a.frames, Math.round(secs * (req.format === 'gif' ? 15 : req.options.fps) * 0.4)), width: w, height: h, secs });
     }
     case 'export_default_path':
-      return r(`C:\\Users\\Illustrator\\Videos\\Lapsit\\${String(args.name).replace(/\.\w+$/, '')}-20261203.${args.format}`);
+      return r(`${mockPrefs.exportDir ?? 'C:\\Users\\Illustrator\\Videos\\Lapsit'}\\${String(args.name).replace(/\.\w+$/, '')}-20261203.${args.format}`);
     case 'export_start': {
       let p = 0;
       exportTimer = window.setInterval(() => {
@@ -291,15 +292,33 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
     case 'autostart_get':
       return r(false);
     case 'ps_plugin_status':
-      return r({ available: true, installed: 'current', version: '0.1.0', installedVersion: '0.1.0' });
+      // ?ps=new 没装插件、?ps=old 插件版本旧：启动时会弹安装提示
+      return r({
+        available: true,
+        installed: q.get('ps') === 'new' ? 'none' : q.get('ps') === 'old' ? 'outdated' : 'current',
+        version: '0.2.1',
+        installedVersion: q.get('ps') === 'new' ? null : q.get('ps') === 'old' ? '0.2.0' : '0.2.1',
+        photoshop: ['Adobe Photoshop 2025'],
+      });
     case 'prefs_get':
-      return r({ ffmpegPath: null, closeToTray: false, autoUpdate: true });
+      return r({ ...mockPrefs });
+    case 'prefs_set':
+      Object.assign(mockPrefs, args.prefs);
+      return r(undefined);
+    case 'export_dir_get':
+      return r({ path: mockPrefs.exportDir ?? 'C:\\Users\\Illustrator\\Videos\\Lapsit', custom: mockPrefs.exportDir !== null });
     case 'binding_preview': {
       const a = arts.find((x) => x.app.toLowerCase() === String(args.process).toLowerCase() && !x.canvas);
       return r(a ? { path: framePathOf(a, a.frames - 1, 'frames'), width: a.w, height: a.h, artwork: a.name } : null);
     }
     case 'take_link':
       return r(null);
+    case 'ps_plugin_install':
+      if (q.get('plugin') === 'fail') {
+        await new Promise((ok) => setTimeout(ok, 400));
+        throw '插件安装失败：复制插件文件到 C:\\Program Files\\Common Files\\Adobe\\UXP\\Plugins\\External\\com.artikit.lapsit_0.1.0时出错：对路径的访问被拒绝。（第 37 行）';
+      }
+      return r(undefined);
     case 'artwork_rename':
       return r(String(args.name).trim());
     default:

@@ -67,6 +67,9 @@ jobs:
       - run: node scripts/sidecar.mjs --release
       - name: Clippy and tests (Tauri backend)
         working-directory: app/src-tauri
+        # 真的跑一遍 PS 插件安装（runner 是管理员、UAC 关着，不会弹窗；会改 runner 上的 UXP 目录和 PS.json）
+        env:
+          LAPSIT_TEST_PLUGIN_INSTALL: "1"
         run: |
           cargo clippy --all-targets -- -D warnings
           cargo test

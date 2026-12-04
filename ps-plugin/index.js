@@ -43,7 +43,7 @@ async function grabPixels(doc, maxEdge) {
     },
     { commandName: "Lapsit 读取画布" }
   );
-  if (!out) throw new Error("没有取到画布");
+  if (!out) throw new Error("未能读取画布");
   return out;
 }
 
@@ -75,8 +75,8 @@ async function rememberRecorderPath(path) {
 // PS 第一次会弹系统确认框，用户可以选择记住
 async function launchRecorder() {
   const path = await readRecorderPath();
-  if (!path) return "不知道录制服务装在哪里，请手动运行一次 lapsit-recorder.exe";
-  return await uxp.shell.openPath(path, "启动 Lapsit 录制服务，在后台录制延时视频。Photoshop 关闭后它会自动退出。");
+  if (!path) return "录制服务位置未知，请手动运行一次 lapsit-recorder.exe";
+  return await uxp.shell.openPath(path, "启动 Lapsit 录制服务以在后台录制延时视频。Photoshop 关闭后录制服务将自动退出。");
 }
 
 function render(s) {
@@ -91,7 +91,7 @@ function render(s) {
   set("state", !s.connected ? idle : s.capturing ? "录制中" : "待机（未录制或已暂停）", s.capturing ? "rec" : "muted");
   const button = document.getElementById("launch");
   if (button) button.style.display = s.connected || s.launching ? "none" : "";
-  set("stats", s.sent > 0 ? `已发送 ${s.sent} 帧，上一次读取耗时 ${s.lastMs} ms` : "");
+  set("stats", s.sent > 0 ? `已发送 ${s.sent} 帧 · 上次读取耗时 ${s.lastMs} ms` : "");
   set("error", s.error || "");
 }
 

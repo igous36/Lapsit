@@ -179,12 +179,23 @@ export interface PluginStatus {
   installed: 'none' | 'current' | 'outdated';
   version: string | null;
   installedVersion: string | null;
+  /** 本机装的、插件支持的 Photoshop，新的在前 */
+  photoshop: string[];
 }
 
 export interface Prefs {
   ffmpegPath: string | null;
   closeToTray: boolean;
   autoUpdate: boolean;
+  /** 导出视频的默认文件夹；null 为“视频\Lapsit” */
+  exportDir: string | null;
+  /** 启动时提示安装插件，用户选“暂不安装”时的插件版本 */
+  pluginPromptDismissed: string | null;
+}
+
+export interface ExportDir {
+  path: string;
+  custom: boolean;
 }
 
 export interface CropPreview {
@@ -204,7 +215,7 @@ let invokeImpl: Invoke = (cmd, args) => tauriInvoke(cmd, args);
 let listenImpl: Listen = async (event, cb) => tauriListen(event, (e) => cb(e.payload as never));
 let srcImpl: (path: string) => string = (p) => convertFileSrc(p);
 let checkImpl: CheckUpdate = async () => {
-  if (!isTauri()) throw new Error('只有桌面版能检查更新');
+  if (!isTauri()) throw new Error('仅桌面版支持检查更新');
   const { check } = await import('@tauri-apps/plugin-updater');
   return check({ timeout: 30000 });
 };
@@ -251,6 +262,7 @@ export const api = {
 
   estimate: (req: ExportRequest) => invoke<Estimate>('export_estimate', { req }),
   defaultExportPath: (name: string, format: Format) => invoke<string>('export_default_path', { name, format }),
+  exportDir: () => invoke<ExportDir>('export_dir_get'),
   startExport: (req: ExportRequest, out: string) => invoke<void>('export_start', { req, out }),
   cancelExport: () => invoke<void>('export_cancel'),
 
@@ -265,7 +277,7 @@ export const api = {
   setAutostart: (on: boolean) => invoke<void>('autostart_set', { on }),
   pluginStatus: () => invoke<PluginStatus>('ps_plugin_status'),
   installPlugin: () => invoke<void>('ps_plugin_install'),
-  openLocation: (what: 'data' | 'store' | 'log' | 'ffmpeg') => invoke<void>('open_location', { what }),
+  openLocation: (what: 'data' | 'store' | 'log' | 'ffmpeg' | 'plugin' | 'plugin-log' | 'export') => invoke<void>('open_location', { what }),
   reveal: (path: string) => invoke<void>('reveal', { path }),
   openMedia: (path: string) => invoke<void>('open_media', { path }),
   prefs: () => invoke<Prefs>('prefs_get'),

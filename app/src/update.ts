@@ -23,7 +23,7 @@ export async function startUpdate(): Promise<void> {
   if (k === 'recording' || k === 'paused') {
     const ok = await confirmDialog({
       title: '安装更新',
-      message: '正在录制。安装更新时录制服务会退出，这段会话正常结束，装好后录制服务自动重新启动。',
+      message: '当前正在录制。安装更新时录制服务将退出，当前会话正常结束，安装完成后录制服务自动重启。',
       ok: '更新',
     });
     if (!ok) return;

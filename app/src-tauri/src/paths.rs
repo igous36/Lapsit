@@ -13,7 +13,7 @@ pub fn config_path() -> PathBuf {
 }
 
 pub fn load_config() -> Result<Config, String> {
-    Config::load_or_init(&config_path()).map_err(|e| format!("读设置失败：{e:#}"))
+    Config::load_or_init(&config_path()).map_err(|e| format!("读取设置失败：{e:#}"))
 }
 
 pub fn store_dir(cfg: &Config) -> PathBuf {

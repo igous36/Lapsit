@@ -23,9 +23,9 @@ use std::path::{Path, PathBuf};
 pub enum StoreError {
     #[error("读写失败 {path}：{source}")]
     Io { path: PathBuf, source: io::Error },
-    #[error("文件格式不对 {path}：{source}")]
+    #[error("文件格式无效 {path}：{source}")]
     Json { path: PathBuf, source: serde_json::Error },
-    #[error("找不到作品 {0}")]
+    #[error("未找到作品 {0}")]
     NoArtwork(String),
     #[error("帧仓库 {0} 正被另一个录制服务使用")]
     Locked(PathBuf),
@@ -265,12 +265,12 @@ impl Store {
             }
             meta = read_json(&path)?;
         }
-        Err(StoreError::Invalid(format!("作品 {} 的合并关系有环", meta.id)))
+        Err(StoreError::Invalid(format!("作品 {} 的合并关系存在循环", meta.id)))
     }
 
     fn check_id(id: &str) -> Result<()> {
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-            return Err(StoreError::Invalid(format!("不合法的 id：{id}")));
+            return Err(StoreError::Invalid(format!("无效的 ID：{id}")));
         }
         Ok(())
     }
@@ -307,11 +307,11 @@ impl Store {
         let dir = self.session_dir(artwork_id, session_id);
         let meta_path = dir.join("session.json");
         if !meta_path.exists() {
-            return Err(StoreError::Invalid(format!("找不到会话 {session_id}")));
+            return Err(StoreError::Invalid(format!("未找到会话 {session_id}")));
         }
         let meta: SessionMeta = read_json(&meta_path)?;
         if !meta.closed {
-            return Err(StoreError::Invalid("这次会话还在录制中".into()));
+            return Err(StoreError::Invalid("该会话正在录制".into()));
         }
         fs::remove_file(&meta_path).map_err(io_err(&meta_path))?;
         fs::remove_dir_all(&dir).map_err(io_err(&dir))
@@ -324,17 +324,17 @@ impl Store {
         Self::check_id(src)?;
         Self::check_id(dst)?;
         if src == dst {
-            return Err(StoreError::Invalid("不能和自己合并".into()));
+            return Err(StoreError::Invalid("不能与自身合并".into()));
         }
         let mut src_meta = self.artwork(src)?;
         let dst_meta = self.artwork(dst)?;
         if src_meta.merged_into.is_some() || dst_meta.merged_into.is_some() {
-            return Err(StoreError::Invalid("作品已经合并过".into()));
+            return Err(StoreError::Invalid("作品已被合并".into()));
         }
         let mut moved = 0;
         for s in self.sessions(src)? {
             if !s.closed {
-                return Err(StoreError::Invalid("作品还在录制中".into()));
+                return Err(StoreError::Invalid("该作品正在录制".into()));
             }
         }
         for mut s in self.sessions(src)? {

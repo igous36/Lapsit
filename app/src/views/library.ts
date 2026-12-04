@@ -106,15 +106,15 @@ export class LibraryView implements View {
       this.sort === 'name' ? a.name.localeCompare(b.name, 'zh-CN') : this.sort === 'active' ? b.activeMs - a.activeMs : b.lastMs - a.lastMs,
     );
     const total = this.list.reduce((n, a) => n + a.bytes, 0);
-    this.countLabel.textContent = this.list.length ? `${this.list.length} 张 · ${bytes(total)}` : '';
+    this.countLabel.textContent = this.list.length ? `${this.list.length} 件 · ${bytes(total)}` : '';
     this.grid.replaceChildren(...items.map((a) => this.card(a)));
     this.grid.hidden = items.length === 0;
     this.empty.hidden = items.length > 0;
     this.empty.replaceChildren(
       svgIcon(this.list.length ? I.search : I.layers, 28),
-      el('p', { class: 'empty__title' }, [this.list.length ? '没有匹配的作品' : '还没有作品']),
+      el('p', { class: 'empty__title' }, [this.list.length ? '没有匹配的作品' : '暂无作品']),
       el('p', { class: 'empty__text' }, [
-        this.list.length ? '换个关键词试试。' : '打开绑定的绘画软件开始画画，录下的作品会出现在这里。同一张画跨天、多次打开会接成一条时间线。',
+        this.list.length ? '请尝试其他关键词。' : '在已绑定的绘画软件中绘制后，录制的作品将显示在此处。同一文件的多次录制会合并为一条时间线。',
       ]),
     );
   }
