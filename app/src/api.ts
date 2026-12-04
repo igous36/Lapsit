@@ -1,7 +1,7 @@
 // 和后端（src-tauri）通信。桌面版走 Tauri 的 invoke / 事件；
 // 在浏览器里调界面时（npm run dev）换成 mock.ts 里的假数据，方便看布局和截图。
 import { convertFileSrc, invoke as tauriInvoke, isTauri } from '@tauri-apps/api/core';
-import { listen as tauriListen } from '@tauri-apps/api/event';
+import { emit as tauriEmit, listen as tauriListen } from '@tauri-apps/api/event';
 import type { UpdateHandle } from './updater';
 
 // ───────────── 类型（和 Rust 端的结构对应） ─────────────
@@ -191,6 +191,10 @@ export interface Prefs {
   exportDir: string | null;
   /** 启动时提示安装插件，用户选“暂不安装”时的插件版本 */
   pluginPromptDismissed: string | null;
+  /** 主窗口置顶 */
+  alwaysOnTop: boolean;
+  /** 上次是深色（新窗口的底色） */
+  darkHint: boolean;
 }
 
 export interface ExportDir {
@@ -210,9 +214,11 @@ export interface CropPreview {
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 type Listen = <T>(event: string, cb: (payload: T) => void) => Promise<() => void>;
 type CheckUpdate = () => Promise<UpdateHandle | null>;
+type Emit = (event: string, payload?: unknown) => Promise<void>;
 
 let invokeImpl: Invoke = (cmd, args) => tauriInvoke(cmd, args);
 let listenImpl: Listen = async (event, cb) => tauriListen(event, (e) => cb(e.payload as never));
+let emitImpl: Emit = (event, payload) => tauriEmit(event, payload);
 let srcImpl: (path: string) => string = (p) => convertFileSrc(p);
 let checkImpl: CheckUpdate = async () => {
   if (!isTauri()) throw new Error('仅桌面版支持检查更新');
@@ -223,15 +229,18 @@ let checkImpl: CheckUpdate = async () => {
 export const inTauri = isTauri();
 
 /** 浏览器里调界面时装上假数据（main.ts 在开发模式下调用） */
-export function useMock(m: { invoke: Invoke; listen: Listen; src: (p: string) => string; checkUpdate: CheckUpdate }): void {
+export function useMock(m: { invoke: Invoke; listen: Listen; emit: Emit; src: (p: string) => string; checkUpdate: CheckUpdate }): void {
   invokeImpl = m.invoke;
   listenImpl = m.listen;
+  emitImpl = m.emit;
   srcImpl = m.src;
   checkImpl = m.checkUpdate;
 }
 
 export const invoke: Invoke = (cmd, args) => invokeImpl(cmd, args);
 export const listen: Listen = (event, cb) => listenImpl(event, cb);
+/** 发给所有窗口（作品改了、设置改了，其他窗口跟着刷新） */
+export const emitAll: Emit = (event, payload) => emitImpl(event, payload);
 /** 查有没有新版本（Tauri 更新插件；地址和公钥在 tauri.conf.json），没有返回 null */
 export const checkForUpdate: CheckUpdate = () => checkImpl();
 /** 本地文件 → 能放进 <img src> 的地址 */
@@ -282,6 +291,9 @@ export const api = {
   openMedia: (path: string) => invoke<void>('open_media', { path }),
   prefs: () => invoke<Prefs>('prefs_get'),
   setPrefs: (prefs: Prefs) => invoke<void>('prefs_set', { prefs }),
+  openWindow: (kind: 'settings' | 'artwork' | 'crop', arg?: string, section?: string) => invoke<void>('open_window', { kind, arg: arg ?? null, section: section ?? null }),
+  setAlwaysOnTop: (on: boolean) => invoke<void>('set_always_on_top', { on }),
+  setDarkHint: (dark: boolean) => invoke<void>('set_dark_hint', { dark }),
   takeLink: () => invoke<{ artwork: string } | null>('take_link'),
   logError: (msg: string) => invoke<void>('log_error', { msg }),
   logInfo: (msg: string) => invoke<void>('log_info', { msg }),

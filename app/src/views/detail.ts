@@ -6,6 +6,7 @@ import { appName, bytes, count, dateTime, duration, durationWords, relativeDay, 
 import { confirmDialog, pickDialog, promptDialog, toast } from '../overlay';
 import { current as recorderNow, isRecording } from '../recorder';
 import { ExportSheet } from './export-sheet';
+import { openArtwork } from '../windows';
 
 export class DetailView {
   readonly root = el('section', { class: 'detail' });
@@ -34,9 +35,12 @@ export class DetailView {
     private back: () => void,
     private changed: () => void,
     private allArtworks: () => ArtworkSummary[],
+    /** 在单独的作品窗口里：不要返回按钮（关窗口就是返回） */
+    private standalone = false,
   ) {
     const backBtn = iconButton(I.back, '返回作品');
     backBtn.addEventListener('click', () => this.back());
+    backBtn.hidden = this.standalone;
     const exportBtn = button('导出视频', 'primary', I.export);
     exportBtn.addEventListener('click', () => this.d && void this.sheet.open(this.d));
     const renameBtn = iconButton(I.pencil, '重命名');
@@ -280,7 +284,11 @@ export class DetailView {
       await api.merge(d.summary.id, target);
       toast('已合并');
       this.changed();
-      void this.load(target);
+      // 单独的窗口：换成合并到的那张作品的窗口
+      if (this.standalone) {
+        openArtwork(target);
+        this.back();
+      } else void this.load(target);
     } catch (e) {
       toast(errText(e));
     }
@@ -300,6 +308,7 @@ export class DetailView {
     try {
       await api.remove(d.summary.id);
       toast('已删除');
+      this.changed();
       this.back();
     } catch (e) {
       toast(errText(e));
