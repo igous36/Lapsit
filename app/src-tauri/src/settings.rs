@@ -265,34 +265,95 @@ pub fn ps_plugin_status(app: AppHandle) -> PluginStatus {
     st
 }
 
-/// 以管理员身份运行插件目录里的 install-sideload.ps1（会弹 UAC），装完重启 PS 生效
+/// 以管理员身份运行插件目录里的 install-sideload.ps1（会弹 UAC），装完重启 PS 生效。
+/// 失败时安装脚本把出错的步骤和原因写进 `<数据目录>/ps-plugin-install.log`，这里把它原样报给界面。
 #[tauri::command]
 pub async fn ps_plugin_install(app: AppHandle) -> Result<(), String> {
     let dir = plugin_source(&app).ok_or("安装包里没有 PS 插件")?;
     let recorder = paths::recorder_exe().ok_or("找不到 lapsit-recorder.exe")?;
+    let log = paths::data_dir().join("ps-plugin-install.log");
     tauri::async_runtime::spawn_blocking(move || {
-        // 路径经环境变量传进去，不用处理引号转义（Windows 路径里不会有双引号）
-        let script = "$a = '-NoProfile -ExecutionPolicy Bypass -File \"' + $env:LAPSIT_PS_SCRIPT + '\" -Recorder \"' + $env:LAPSIT_PS_RECORDER + '\"'; \
-                      try { $p = Start-Process powershell -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList $a; exit $p.ExitCode } catch { exit 1223 }";
+        let _ = std::fs::create_dir_all(paths::data_dir());
+        let _ = std::fs::remove_file(&log);
+        let inner = elevated_command(&dir.join("install-sideload.ps1"), &dir, &recorder, &log);
+        let outer = launcher_command(&encode_command(&inner), &log);
         let mut c = std::process::Command::new("powershell");
-        c.args(["-NoProfile", "-NonInteractive", "-Command", script])
-            .env("LAPSIT_PS_SCRIPT", dir.join("install-sideload.ps1"))
-            .env("LAPSIT_PS_RECORDER", &recorder)
-            .stdin(std::process::Stdio::null());
+        c.args(["-NoProfile", "-NonInteractive", "-Command", &outer]).stdin(std::process::Stdio::null());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             c.creation_flags(0x0800_0000);
         }
         let out = c.output().map_err(|e| format!("启动 PowerShell 失败：{e}"))?;
-        match out.status.code() {
-            Some(0) => Ok(()),
-            Some(1223) => Err("已取消（需要管理员权限）".to_string()),
-            code => Err(format!("安装没有完成（退出码 {code:?}）")),
-        }
+        let text = std::fs::read_to_string(&log).ok();
+        install_outcome(out.status.code(), text.as_deref(), &log)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// PowerShell 单引号字符串：里面的单引号写两遍
+fn ps_quote(p: &Path) -> String {
+    format!("'{}'", p.to_string_lossy().replace('\'', "''"))
+}
+
+/// 提权后运行的命令。脚本当文本读进来、作为脚本块运行，不受“禁止运行脚本”的执行策略（包括组策略设的）限制；
+/// 路径直接写进命令里，因为提权后的进程拿不到这边设的环境变量
+fn elevated_command(script: &Path, source: &Path, recorder: &Path, log: &Path) -> String {
+    let log = ps_quote(log);
+    format!(
+        "try {{ $sb = [ScriptBlock]::Create([IO.File]::ReadAllText({script}, [Text.Encoding]::UTF8)); \
+         & $sb -Source {source} -Recorder {recorder} -Log {log}; exit $LASTEXITCODE }} \
+         catch {{ [IO.File]::AppendAllText({log}, 'ERROR: 启动安装脚本时出错：' + $_.Exception.Message + [Environment]::NewLine); exit 1 }}",
+        script = ps_quote(script),
+        source = ps_quote(source),
+        recorder = ps_quote(recorder),
+    )
+}
+
+/// 不提权的外层命令：弹 UAC 运行 elevated_command，等它结束，带回退出码。
+/// 用户在 UAC 里点“否”时退出码是 1223；提权进程根本起不来（比如被安全软件拦下）时把原因写进日志、退出码 2
+fn launcher_command(encoded: &str, log: &Path) -> String {
+    format!(
+        "try {{ $p = Start-Process powershell -Verb RunAs -Wait -PassThru -WindowStyle Hidden \
+         -ArgumentList '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}'; exit $p.ExitCode }} \
+         catch {{ $e = $_.Exception; while ($e) {{ if ($e.NativeErrorCode -eq 1223) {{ exit 1223 }}; $e = $e.InnerException }}; \
+         [IO.File]::AppendAllText({log}, 'ERROR: 没能以管理员身份启动安装脚本：' + $_.Exception.Message + [Environment]::NewLine); exit 2 }}",
+        log = ps_quote(log),
+    )
+}
+
+/// -EncodedCommand 的格式：UTF-16LE 再 base64
+fn encode_command(cmd: &str) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes: Vec<u8> = cmd.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// 安装结果：日志里有“ERROR: …”就报它（脚本会写清是哪一步、什么原因）
+fn install_outcome(code: Option<i32>, log_text: Option<&str>, log: &Path) -> Result<(), String> {
+    let err = log_text.and_then(|t| t.lines().rev().find_map(|l| l.trim().strip_prefix("ERROR: ").map(str::to_string)));
+    match (code, err) {
+        (Some(1223), _) => Err("已取消（需要管理员权限）".to_string()),
+        (_, Some(e)) => Err(format!("插件没有装上：{e}")),
+        (Some(0), None) => Ok(()),
+        (code, None) => Err(format!(
+            "插件没有装上：安装脚本异常退出（退出码 {}），可能被安全软件拦截了。日志：{}",
+            code.map_or_else(|| "无".to_string(), |c| c.to_string()),
+            log.display()
+        )),
+    }
 }
 
 // ───────────── 打开文件、文件夹 ─────────────
@@ -306,6 +367,9 @@ pub fn open_location(app: AppHandle, what: String) -> Result<(), String> {
         "store" => paths::store_dir(&cfg),
         "log" => paths::data_dir().join("recorder.log"),
         "ffmpeg" => paths::ffmpeg_dir(),
+        // 手动安装 PS 插件时用：安装目录里的 ps-plugin（有 install-sideload.ps1），和上次安装的日志
+        "plugin" => plugin_source(&app).ok_or("安装包里没有 PS 插件")?,
+        "plugin-log" => paths::data_dir().join("ps-plugin-install.log"),
         _ => return Err("未知位置".into()),
     };
     if !p.exists() {
@@ -331,4 +395,72 @@ pub fn open_media(app: AppHandle, path: String) -> Result<(), String> {
         return Err("只能打开导出的视频".into());
     }
     app.opener().open_path(path, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encoded_command_is_utf16le_base64() {
+        assert_eq!(encode_command("dir"), "ZABpAHIA");
+        assert_eq!(encode_command("安装 a"), "iVvFiCAAYQA=");
+    }
+
+    #[test]
+    fn paths_are_single_quoted() {
+        assert_eq!(ps_quote(Path::new(r"C:\Users\O'Neil\Lapsit")), r"'C:\Users\O''Neil\Lapsit'");
+        let cmd = elevated_command(Path::new(r"C:\L\ps-plugin\install-sideload.ps1"), Path::new(r"C:\L\ps-plugin"), Path::new(r"C:\L\lapsit-recorder.exe"), Path::new(r"C:\D\log.txt"));
+        assert!(cmd.contains(r"-Source 'C:\L\ps-plugin' -Recorder 'C:\L\lapsit-recorder.exe' -Log 'C:\D\log.txt'"));
+        assert!(launcher_command("QUJD", Path::new(r"C:\D\log.txt")).contains("-EncodedCommand QUJD'"));
+    }
+
+    /// 在 Windows 上真的跑一遍应用的安装命令（提权、脚本当文本运行、写日志、带回退出码）。
+    /// 会改本机的 UXP 插件目录和 PS.json，所以只在设了 LAPSIT_TEST_PLUGIN_INSTALL 时跑（CI 设了）
+    #[cfg(windows)]
+    #[test]
+    fn install_command_end_to_end() {
+        if std::env::var_os("LAPSIT_TEST_PLUGIN_INSTALL").is_none() {
+            return;
+        }
+        let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ps-plugin").canonicalize().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let recorder = tmp.path().join("lapsit-recorder.exe");
+        std::fs::write(&recorder, b"x").unwrap();
+        let run = |source: &Path, log: &Path| {
+            let inner = elevated_command(&plugin.join("install-sideload.ps1"), source, &recorder, log);
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &launcher_command(&encode_command(&inner), log)])
+                .output()
+                .unwrap();
+            (out.status.code(), std::fs::read_to_string(log).unwrap_or_default())
+        };
+
+        let log = tmp.path().join("ok.log");
+        let (code, text) = run(&plugin, &log);
+        assert_eq!(install_outcome(code, Some(&text), &log), Ok(()), "{text}");
+        assert!(text.contains("已登记到"), "{text}");
+        let ps_json = std::fs::read_to_string(Path::new(&std::env::var("ProgramData").unwrap()).join(r"Adobe\UXP\PluginsInfo\v1\PS.json")).unwrap();
+        assert!(ps_json.contains("com.artikit.lapsit"), "{ps_json}");
+
+        // 插件文件不在：报出是哪一步
+        let empty = tmp.path().join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        let log = tmp.path().join("fail.log");
+        let (code, text) = run(&empty, &log);
+        let err = install_outcome(code, Some(&text), &log).unwrap_err();
+        assert!(err.starts_with("插件没有装上：读取插件文件时出错："), "{err}\n{text}");
+    }
+
+    #[test]
+    fn outcome_reports_the_script_error() {
+        let log = Path::new(r"C:\D\ps-plugin-install.log");
+        assert_eq!(install_outcome(Some(0), Some("已复制到 X\r\n已登记到 Y\r\n"), log), Ok(()));
+        assert_eq!(install_outcome(Some(1223), None, log), Err("已取消（需要管理员权限）".into()));
+        let text = "已复制到 X\r\nERROR: 登记到 C:\\ProgramData\\PS.json 时出错：拒绝访问。（第 60 行）\r\n";
+        assert_eq!(install_outcome(Some(1), Some(text), log), Err("插件没有装上：登记到 C:\\ProgramData\\PS.json 时出错：拒绝访问。（第 60 行）".into()));
+        let e = install_outcome(Some(-1), None, log).unwrap_err();
+        assert!(e.contains("退出码 -1") && e.contains("ps-plugin-install.log"), "{e}");
+        assert!(install_outcome(None, None, log).unwrap_err().contains("退出码 无"));
+    }
 }

@@ -89,6 +89,13 @@ cargo build --release
 
 需要 Photoshop 2023（24.2）或更新。
 
+装了 Lapsit 应用的话，在“设置 → Photoshop 插件”里点“安装插件”（弹 UAC）。装不上时那里会显示是哪一步、什么原因
+（日志在 `%LOCALAPPDATA%\Artikit\Lapsit\ps-plugin-install.log`），并给出“插件文件夹”：用管理员身份的 PowerShell 进入
+这个文件夹（安装目录下的 `ps-plugin`，右键 Lapsit 快捷方式 →“打开文件所在的位置”也能找到安装目录），运行
+`powershell -NoProfile -ExecutionPolicy Bypass -File .\install-sideload.ps1 -Recorder ..\lapsit-recorder.exe` 手动安装。
+
+只用仓库、不装应用时：
+
 ```powershell
 .\ps-plugin\package.ps1     # 打出 target\lapsit-ps-plugin.ccx（CI 的 Windows 任务也会产出这个文件）
 ```

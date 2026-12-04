@@ -1,6 +1,6 @@
 // 浏览器里调界面用的假后端（npm run dev 后直接用浏览器打开）。桌面版不会加载这个文件。
 // 地址参数：?state=recording|paused|idle|off 录制状态，?ffmpeg=0 没有 ffmpeg，?empty 没有作品，
-// ?update 有新版本（?update=fail 下载失败）。
+// ?update 有新版本（?update=fail 下载失败），?plugin=fail 插件安装失败。
 // 画面是用 canvas 现画的：每张作品一条“越画越完整”的插画。
 
 import type { ArtworkDetail, ArtworkSummary, Config, ExportRequest, FrameRow, SessionRow, Snapshot, Status } from './api';
@@ -300,6 +300,12 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
     }
     case 'take_link':
       return r(null);
+    case 'ps_plugin_install':
+      if (q.get('plugin') === 'fail') {
+        await new Promise((ok) => setTimeout(ok, 400));
+        throw '插件没有装上：复制插件文件到 C:\\Program Files\\Common Files\\Adobe\\UXP\\Plugins\\External\\com.artikit.lapsit_0.1.0时出错：对路径的访问被拒绝。（第 37 行）';
+      }
+      return r(undefined);
     case 'artwork_rename':
       return r(String(args.name).trim());
     default:
