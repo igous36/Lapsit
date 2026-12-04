@@ -114,7 +114,7 @@ pub async fn ffmpeg_set_path(path: String) -> Result<(), String> {
         } else {
             let pb = PathBuf::from(&path);
             if version_of(&pb).is_none() {
-                return Err("这个文件不是能用的 ffmpeg".to_string());
+                return Err("所选文件不是有效的 ffmpeg".to_string());
             }
             p.ffmpeg_path = Some(path);
         }
@@ -136,10 +136,10 @@ struct DownloadProgress {
 #[tauri::command]
 pub async fn ffmpeg_download(app: AppHandle) -> Result<String, String> {
     if !cfg!(windows) {
-        return Err("自动下载只支持 Windows，请用系统的包管理器安装 ffmpeg".into());
+        return Err("自动下载仅支持 Windows，请使用系统包管理器安装 ffmpeg".into());
     }
     if DOWNLOADING.swap(true, Ordering::SeqCst) {
-        return Err("正在下载".into());
+        return Err("下载正在进行".into());
     }
     let r = download(&app).await;
     DOWNLOADING.store(false, Ordering::SeqCst);
@@ -148,7 +148,7 @@ pub async fn ffmpeg_download(app: AppHandle) -> Result<String, String> {
 
 async fn download(app: &AppHandle) -> Result<String, String> {
     let dir = crate::paths::ffmpeg_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("建不了 {}：{e}", dir.display()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建 {}：{e}", dir.display()))?;
     let zip_path = dir.join("download.zip.part");
     let emit = |stage, done, total| {
         let _ = app.emit("ffmpeg-progress", DownloadProgress { stage, done, total });
@@ -158,7 +158,7 @@ async fn download(app: &AppHandle) -> Result<String, String> {
         .user_agent(concat!("Lapsit/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| e.to_string())?;
-    let resp = client.get(URL).send().await.map_err(|e| format!("连不上下载地址：{e}"))?;
+    let resp = client.get(URL).send().await.map_err(|e| format!("无法连接下载地址：{e}"))?;
     if !resp.status().is_success() {
         return Err(format!("下载失败：HTTP {}", resp.status()));
     }
@@ -171,7 +171,7 @@ async fn download(app: &AppHandle) -> Result<String, String> {
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| format!("下载中断：{e}"))?;
         hasher.update(&chunk);
-        file.write_all(&chunk).map_err(|e| format!("写盘失败：{e}"))?;
+        file.write_all(&chunk).map_err(|e| format!("写入磁盘失败：{e}"))?;
         done += chunk.len() as u64;
         if done - last_emit > 512 * 1024 {
             last_emit = done;
@@ -184,7 +184,7 @@ async fn download(app: &AppHandle) -> Result<String, String> {
     let got = format!("{:x}", hasher.finalize());
     if got != SHA256 {
         let _ = std::fs::remove_file(&zip_path);
-        return Err("下载的文件校验不通过，已删除，请重试".into());
+        return Err("文件校验失败，已删除，请重试".into());
     }
     emit("extract", done, total);
     let dir2 = dir.clone();
@@ -221,7 +221,7 @@ fn extract(zip_path: &Path, dir: &Path) -> Result<(), String> {
         got_exe |= target.ends_with("ffmpeg.exe");
     }
     if !got_exe {
-        return Err("压缩包里没有 ffmpeg.exe".into());
+        return Err("压缩包中未找到 ffmpeg.exe".into());
     }
     std::fs::write(dir.join("SOURCE.txt"), format!("ffmpeg {VERSION} essentials build by gyan.dev\n{URL}\nsha256 {SHA256}\nSource: https://github.com/FFmpeg/FFmpeg\nLicense: GPL-3.0 (see LICENSE.txt)\n"))
         .map_err(|e| e.to_string())?;

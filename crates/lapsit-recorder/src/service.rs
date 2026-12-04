@@ -388,20 +388,20 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
 
     fn start(&mut self, binding: Option<String>, now: u64) -> anyhow::Result<()> {
         if self.rec.is_some() {
-            anyhow::bail!("已经在录了");
+            anyhow::bail!("已在录制中");
         }
         let candidates: Vec<Binding> = match &binding {
-            Some(name) => vec![self.cfg.binding(name).cloned().ok_or_else(|| anyhow::anyhow!("没有叫 {name} 的绑定"))?],
+            Some(name) => vec![self.cfg.binding(name).cloned().ok_or_else(|| anyhow::anyhow!("未找到名为 {name} 的绑定"))?],
             None => self.cfg.bindings.clone(),
         };
         for b in candidates {
             if let Some(w) = self.platform.find_window(&b.process) {
                 let g = identify(&w.process, w.handle, &w.title)
-                    .ok_or_else(|| anyhow::anyhow!("{} 里认不出当前文档，先打开或保存一个文件", b.name))?;
+                    .ok_or_else(|| anyhow::anyhow!("无法识别 {} 中的当前文档，请先打开或保存文件", b.name))?;
                 return self.start_with(&b, w, g, now);
             }
         }
-        anyhow::bail!("没找到已绑定软件的窗口")
+        anyhow::bail!("未找到已绑定软件的窗口")
     }
 
     fn start_with(&mut self, b: &Binding, w: TargetWindow, g: ArtworkGuess, now: u64) -> anyhow::Result<()> {
@@ -557,7 +557,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             }
             Request::DropRecent { minutes } => {
                 if self.rec.is_none() {
-                    Response::Error { message: "没在录".into() }
+                    Response::Error { message: "当前未在录制".into() }
                 } else {
                     let cutoff = now.saturating_sub(minutes as u64 * 60_000);
                     match self.writer.drop_since(cutoff) {
@@ -603,10 +603,10 @@ fn identify(process: &str, handle: u64, title: &str) -> Option<ArtworkGuess> {
 
 fn describe(state: RecState) -> &'static str {
     match state {
-        RecState::Idle => "没在录",
+        RecState::Idle => "当前未在录制",
         RecState::Recording => "录制中",
         RecState::Paused(PauseReason::Manual) => "暂停（手动）",
-        RecState::Paused(PauseReason::BlockedApp) => "暂停（黑名单应用在前台）",
+        RecState::Paused(PauseReason::BlockedApp) => "暂停（隐私应用在前台）",
         RecState::Paused(PauseReason::Unfocused) => "暂停（绘画软件不在前台）",
         RecState::Paused(PauseReason::NoInput) => "暂停（一段时间没有输入）",
     }

@@ -67,15 +67,15 @@ pub const VIDEO_PREFERENCE: [Encoder; 4] = [Encoder::Nvenc, Encoder::Qsv, Encode
 
 #[derive(Debug, thiserror::Error)]
 pub enum FfmpegError {
-    #[error("找不到 ffmpeg")]
+    #[error("未找到 ffmpeg")]
     NotFound,
     #[error("启动 ffmpeg 失败：{0}")]
     Spawn(std::io::Error),
-    #[error("写清单失败：{0}")]
+    #[error("写入帧清单失败：{0}")]
     Io(std::io::Error),
     #[error("ffmpeg 出错（{encoder}）：{message}")]
     Failed { encoder: &'static str, message: String },
-    #[error("这个 ffmpeg 里没有能用的编码器")]
+    #[error("当前 ffmpeg 不包含可用的编码器")]
     NoEncoder,
     #[error("已取消")]
     Cancelled,

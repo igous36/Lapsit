@@ -5,7 +5,7 @@ export const UPDATE_TEXT = {
   downloadingPlain: '正在下载更新…',
   downloading: (p: number) => `正在下载更新… ${p}%`,
   installing: '正在安装更新…',
-  restarting: '正在安装更新，装好后 Lapsit 会自动重新打开',
+  restarting: '正在安装更新，完成后 Lapsit 将自动重启',
   failed: (msg: string) => `更新失败：${msg}`,
   retry: '重试',
   toast: (v: string) => `Lapsit ${v} 已发布`,
