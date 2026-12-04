@@ -19,22 +19,22 @@ export async function pickCrop(binding: Binding): Promise<RelRect | null | undef
       save.hidden = true;
       body.push(
         el('p', {}, [
-          `当前只录窗口里的一块区域（左 ${pct(binding.crop.x)}、上 ${pct(binding.crop.y)}、宽 ${pct(binding.crop.width)}、高 ${pct(binding.crop.height)}）。`,
+          `当前仅录制窗口中的指定区域（左 ${pct(binding.crop.x)}、上 ${pct(binding.crop.y)}、宽 ${pct(binding.crop.width)}、高 ${pct(binding.crop.height)}）。`,
         ]),
-        el('p', { class: 'muted' }, ['要重新框选，先改成录制整个窗口，用窗口录制录几帧后再来框选。']),
+        el('p', { class: 'muted' }, ['如需重新框选，请先切换为录制整个窗口，待产生新的窗口帧后再框选。']),
       );
     } else if (!preview) {
       save.hidden = true;
       whole.hidden = true;
       body.push(
-        el('p', {}, [`还没有 ${binding.name} 的窗口录制画面。`]),
-        el('p', { class: 'muted' }, ['打开这个软件画几笔（录制服务会用窗口录制），再回来在画面上框出画布区域。用 Photoshop 插件录制时不需要框选。']),
+        el('p', {}, [`暂无 ${binding.name} 的窗口录制画面。`]),
+        el('p', { class: 'muted' }, ['请先在该软件中绘制以产生窗口帧，再返回框选画布区域。使用 Photoshop 插件录制时无需框选。']),
       );
     } else {
       const img = el('img', { class: 'crop__img', src: fileSrc(preview.path), alt: '', draggable: 'false' });
       const box = el('div', { class: 'crop__box', hidden: true });
       const stage = el('div', { class: 'crop__stage' }, [img, box]);
-      const hint = el('p', { class: 'muted' }, [`底图：${preview.artwork} 的最近一帧（${preview.width}×${preview.height}）。在画面上拖出画布所在的区域。`]);
+      const hint = el('p', { class: 'muted' }, [`参考画面：${preview.artwork} 最近一帧（${preview.width}×${preview.height}）。拖动鼠标框选画布区域。`]);
       body.push(hint, stage);
       save.disabled = true;
       let start: { x: number; y: number } | null = null;
