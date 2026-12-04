@@ -296,7 +296,7 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
       return r({
         available: true,
         installed: q.get('ps') === 'new' ? 'none' : q.get('ps') === 'old' ? 'outdated' : 'current',
-        version: '0.2.1',
+        version: '0.2.2',
         installedVersion: q.get('ps') === 'new' ? null : q.get('ps') === 'old' ? '0.2.0' : '0.2.1',
         photoshop: ['Adobe Photoshop 2025'],
       });
