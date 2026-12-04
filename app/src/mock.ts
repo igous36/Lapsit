@@ -7,7 +7,7 @@ import type { ArtworkDetail, ArtworkSummary, Config, ExportRequest, FrameRow, Se
 import type { UpdateHandle } from './updater';
 
 const q = new URLSearchParams(location.search);
-const mockPrefs: { exportDir: string | null; [k: string]: unknown } = { ffmpegPath: null, closeToTray: false, autoUpdate: true, exportDir: null, pluginPromptDismissed: null };
+const mockPrefs: { exportDir: string | null; [k: string]: unknown } = { ffmpegPath: null, closeToTray: false, autoUpdate: true, exportDir: null, pluginPromptDismissed: null, alwaysOnTop: false, darkHint: false };
 const stateParam = q.get('state') ?? 'recording';
 const empty = q.has('empty');
 const HOUR = 3_600_000;
@@ -311,6 +311,17 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
       const a = arts.find((x) => x.app.toLowerCase() === String(args.process).toLowerCase() && !x.canvas);
       return r(a ? { path: framePathOf(a, a.frames - 1, 'frames'), width: a.w, height: a.h, artwork: a.name } : null);
     }
+    case 'open_window': {
+      // 浏览器里：新标签页打开对应的界面
+      const v = new URLSearchParams({ view: String(args.kind) });
+      if (args.arg) v.set('id', String(args.arg));
+      if (args.section) localStorage.setItem('lapsit.settingsSection', String(args.section));
+      window.open(`?${v}`, '_blank');
+      return r(undefined);
+    }
+    case 'set_always_on_top':
+      mockPrefs.alwaysOnTop = Boolean(args.on);
+      return r(undefined);
     case 'take_link':
       return r(null);
     case 'ps_plugin_install':
@@ -358,4 +369,8 @@ async function checkUpdate(): Promise<UpdateHandle | null> {
   };
 }
 
-export const mock = { invoke, listen, src, checkUpdate };
+async function emitMock(event: string, payload?: unknown): Promise<void> {
+  emit(event, payload);
+}
+
+export const mock = { invoke, listen, emit: emitMock, src, checkUpdate };

@@ -1,13 +1,15 @@
-// 设置页。录制服务的设置改了马上存；录制服务在待机时自动重启让它生效，在录制时提示稍后重启。
+// 设置窗口。录制服务的设置改了马上存；录制服务在待机时自动重启让它生效，在录制时提示稍后重启（config.ts）。
+// 绑定的绘画软件在主窗口的“绘画软件”页，这里不重复。
 
-import { api, errText, type Binding, type Config, type ConfigView, type ExportDir, type FfmpegInfo, type PluginStatus, type Prefs } from '../api';
-import { button, el, I, iconButton, segmented, select, toggle } from '../dom';
+import { api, errText, type Config, type ConfigView, type ExportDir, type FfmpegInfo, type PluginStatus, type Prefs } from '../api';
+import { button, el, I, segmented, select, toggle } from '../dom';
 import { appName, bytes } from '../format';
 import { confirmDialog, toast } from '../overlay';
 import { current as recorderNow, subscribe } from '../recorder';
-import { setThemeMode, themeMode, type ThemeMode } from '../theme';
+import { onThemePrefChange, setThemePref, themePref } from '../theme';
+import { ThemeSwitch } from '../theme-switch';
+import { onConfigChanged, onPendingRestart, restartRecorder, saveConfig } from '../config';
 import type { View } from '../main';
-import { pickCrop } from './crop';
 import { autoUpdateTurnedOn, startUpdate, updater } from '../update';
 import { aboutUpdateLine } from '../update-labels';
 import { installPlugin, onPluginChange, pluginError } from '../plugin';
@@ -22,17 +24,18 @@ export class SettingsView implements View {
   private ff: FfmpegInfo | null = null;
   private plugin: PluginStatus | null = null;
   private exportDir: ExportDir | null = null;
-  private prefs: Prefs = { ffmpegPath: null, closeToTray: false, autoUpdate: true, exportDir: null, pluginPromptDismissed: null };
+  private prefs: Prefs = { ffmpegPath: null, closeToTray: false, autoUpdate: true, exportDir: null, pluginPromptDismissed: null, alwaysOnTop: false, darkHint: false };
   private unsubPlugin: (() => void) | null = null;
   private autostart = false;
   private usage = 0;
   private unsub: (() => void) | null = null;
   private unsubUpdate: (() => void) | null = null;
   private saveTimer = 0;
-  private pendingRestart = false;
+  private pendingSection: string | null = null;
+  private unsubTheme: (() => void) | null = null;
 
   constructor() {
-    this.root.append(el('div', { class: 'settings-wrap' }, [el('h1', { class: 'page-title' }, ['设置']), this.restartBar, this.body]));
+    this.root.append(el('div', { class: 'settings-wrap' }, [this.restartBar, this.body]));
   }
 
   show(): void {
@@ -46,8 +49,14 @@ export class SettingsView implements View {
       if (k === lastKind) return;
       lastKind = k;
       this.renderService();
-      // 录完了：之前没生效的设置现在重启生效
-      if (this.pendingRestart && s.running && s.status?.state.kind === 'idle') void this.restartNow(true);
+    });
+    onPendingRestart((p) => (p ? this.showRestartBar() : (this.restartBar.hidden = true)));
+    // 主窗口里改了绑定的软件、框选了画布区域：重新读，免得拿旧的设置覆盖回去
+    void onConfigChanged(() => {
+      void api.config().then((v) => {
+        this.v = v;
+        this.render();
+      });
     });
   }
 
@@ -99,20 +108,17 @@ export class SettingsView implements View {
   /** 改了录制服务的设置：存盘，按需重启录制服务 */
   private commit(): void {
     clearTimeout(this.saveTimer);
-    this.saveTimer = window.setTimeout(async () => {
-      try {
-        const running = await api.saveConfig(this.cfg);
-        if (!running) return;
-        const st = recorderNow().status?.state.kind;
-        if (st === 'idle') await this.restartNow(true);
-        else {
-          this.pendingRestart = true;
-          this.showRestartBar();
-        }
-      } catch (e) {
-        toast(errText(e));
-      }
-    }, 300);
+    this.saveTimer = window.setTimeout(() => void saveConfig(this.cfg), 300);
+  }
+
+  /** 滚到某个分区（主窗口里点“更新”、插件提示等跳过来） */
+  scrollTo(id: string): void {
+    const sec = document.getElementById(`s-${id}`);
+    if (!sec) {
+      this.pendingSection = id;
+      return;
+    }
+    sec.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
 
   private showRestartBar(): void {
@@ -122,15 +128,8 @@ export class SettingsView implements View {
     this.restartBar.hidden = false;
   }
 
-  private async restartNow(quiet: boolean): Promise<void> {
-    this.pendingRestart = false;
-    this.restartBar.hidden = true;
-    try {
-      await api.restart();
-      if (!quiet) toast('录制服务已重启');
-    } catch (e) {
-      toast(errText(e));
-    }
+  private restartNow(quiet: boolean): Promise<void> {
+    return restartRecorder(quiet);
   }
 
   private sections = new Map<string, HTMLElement>();
@@ -155,7 +154,6 @@ export class SettingsView implements View {
   private render(): void {
     this.body.replaceChildren(
       this.section('service', '录制服务', '独立后台进程，负责画面捕获与帧存储。关闭 Lapsit 不影响录制。'),
-      this.section('apps', '绘画软件', '在以下软件中打开文档时自动开始录制。'),
       this.section('pause', '自动暂停', '仅记录有效绘制时间，暂停时段不计入活跃时长。'),
       this.section('storage', '帧仓库与画质'),
       this.section('plugin', 'Photoshop 插件', '直接读取画布合成图像，不含界面元素，不受缩放与平移影响。'),
@@ -164,6 +162,11 @@ export class SettingsView implements View {
       this.section('general', '常规'),
     );
     for (const id of this.sections.keys()) this.renderSection(id);
+    if (this.pendingSection) {
+      const id = this.pendingSection;
+      this.pendingSection = null;
+      requestAnimationFrame(() => this.scrollTo(id));
+    }
   }
 
   private renderSection(id: string): void {
@@ -172,8 +175,6 @@ export class SettingsView implements View {
     switch (id) {
       case 'service':
         return this.renderService();
-      case 'apps':
-        return body.replaceChildren(...this.appsRows());
       case 'pause':
         return body.replaceChildren(...this.pauseRows());
       case 'storage':
@@ -205,7 +206,19 @@ export class SettingsView implements View {
         }
         void this.restartNow(false);
       });
-      actions.append(restart);
+      const quit = button('退出', 'secondary', I.power);
+      quit.addEventListener('click', async () => {
+        const recording = st && st.state.kind !== 'idle';
+        const ok = await confirmDialog({
+          title: '退出录制服务',
+          message: recording
+            ? '当前会话将正常结束。录制服务将在下次启动 Photoshop（已安装插件）或手动启动时恢复。'
+            : '退出后停止自动录制。录制服务将在下次启动 Photoshop（已安装插件）或手动启动时恢复。',
+          ok: '退出',
+        });
+        if (ok) void api.call({ cmd: 'shutdown' }).catch((e) => toast(errText(e)));
+      });
+      actions.append(restart, quit);
     } else {
       const start = button('启动', 'primary', I.power);
       start.addEventListener('click', () => void api.launch().catch((e) => toast(errText(e))));
@@ -241,54 +254,6 @@ export class SettingsView implements View {
       ),
       this.row('绘画软件全部关闭后', exitSel, this.autostart ? '已开启开机启动，录制服务始终保持运行。' : undefined),
     );
-  }
-
-  private appsRows(): HTMLElement[] {
-    const rows = this.cfg.bindings.map((b, i) => {
-      const crop = el('button', { type: 'button', class: 'chip' }, [b.crop ? '自定义区域' : '整个窗口']);
-      crop.addEventListener('click', async () => {
-        const r = await pickCrop(b);
-        if (r === undefined) return;
-        b.crop = r;
-        this.commit();
-        this.renderSection('apps');
-      });
-      const del = iconButton(I.trash, `移除 ${b.name}`, 'icon-btn--small');
-      del.addEventListener('click', () => {
-        this.cfg.bindings.splice(i, 1);
-        this.commit();
-        this.renderSection('apps');
-      });
-      return el('div', { class: 'binding' }, [
-        el('div', { class: 'binding__text' }, [el('div', { class: 'binding__name' }, [b.name]), el('div', { class: 'binding__proc mono' }, [b.process])]),
-        el('label', { class: 'binding__auto' }, [
-          toggle(b.auto_start, (v) => {
-            b.auto_start = v;
-            this.commit();
-          }, `${b.name} 自动开始录制`),
-          '自动录制',
-        ]),
-        el('div', { class: 'binding__crop' }, [el('span', { class: 'muted' }, ['画布区域']), crop]),
-        del,
-      ]);
-    });
-    const name = el('input', { class: 'input', placeholder: '名称（例：Procreate Dreams）', 'aria-label': '软件名称' });
-    const proc = el('input', { class: 'input mono', placeholder: '进程名（例：Artstudio.exe）', 'aria-label': '进程名' });
-    const add = button('添加', 'secondary', I.plus);
-    add.addEventListener('click', () => {
-      const b: Binding = { name: name.value.trim(), process: proc.value.trim(), crop: null, auto_start: true };
-      if (!b.name || !b.process) return toast('请填写名称和进程名');
-      if (!/\.exe$/i.test(b.process)) b.process += '.exe';
-      if (this.cfg.bindings.some((x) => x.process.toLowerCase() === b.process.toLowerCase())) return toast(`${b.process} 已绑定`);
-      this.cfg.bindings.push(b);
-      this.commit();
-      this.renderSection('apps');
-    });
-    return [
-      ...rows,
-      el('div', { class: 'binding binding--add' }, [name, proc, add]),
-      el('p', { class: 'set-row__hint' }, ['进程名见任务管理器“详细信息”页。窗口录制默认采集整个窗口，指定画布区域后仅采集该区域。']),
-    ];
   }
 
   private pauseRows(): HTMLElement[] {
@@ -575,16 +540,12 @@ export class SettingsView implements View {
   }
 
   private generalRows(): HTMLElement[] {
-    const theme = segmented<ThemeMode>(
-      [
-        { value: 'light', label: '浅色' },
-        { value: 'dark', label: '深色' },
-        { value: 'system', label: '跟随系统' },
-      ],
-      themeMode(),
-      (m) => setThemeMode(m),
-      '外观',
-    );
+    // 和 Peekit 同一个拨动开关：浅色 ｜ 跟随系统 ｜ 深色
+    const ts = new ThemeSwitch((p) => setThemePref(p));
+    ts.set(themePref());
+    this.unsubTheme?.();
+    this.unsubTheme = onThemePrefChange((p) => ts.set(p));
+    const theme = ts.root;
     const tray = toggle(this.prefs.closeToTray, async (on) => {
       this.prefs.closeToTray = on;
       await api.setPrefs(this.prefs).catch((e) => toast(errText(e)));

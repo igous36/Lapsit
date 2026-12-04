@@ -10,7 +10,7 @@
 use lapsit_core::protocol::Request;
 use serde::Serialize;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 const ID: &str = "lapsit";
 
@@ -79,9 +79,17 @@ pub fn on_second_instance(app: &AppHandle, argv: Vec<String>) {
         });
         return;
     }
-    crate::tray::show_main(app);
-    if let Some(link) = parse_link(&argv) {
-        let _ = app.emit("open-artwork", link);
+    match parse_link(&argv) {
+        // 从 Artikit 小组件打开某张作品：直接开它的详情窗口
+        Some(link) => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = crate::windows::open_window(app, "artwork".into(), Some(link.artwork), None).await {
+                    eprintln!("[lapsit] 打开作品窗口失败：{e}");
+                }
+            });
+        }
+        None => crate::tray::show_main(app),
     }
 }
 

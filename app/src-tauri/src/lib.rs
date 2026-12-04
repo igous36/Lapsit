@@ -14,6 +14,7 @@ mod recorder;
 mod settings;
 mod tray;
 mod update;
+mod windows;
 
 use tauri::{Manager, WindowEvent};
 
@@ -61,6 +62,7 @@ pub fn run() {
             recorder::spawn_watcher(app.handle().clone());
             artikit::register(app.handle());
             update::on_startup();
+            windows::on_startup(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -116,6 +118,9 @@ pub fn run() {
             update::update_abort,
             update::update_probe,
             update::restart_app,
+            windows::open_window,
+            windows::set_always_on_top,
+            windows::set_dark_hint,
         ])
         .run(tauri::generate_context!())
         .expect("启动 Lapsit 失败");
