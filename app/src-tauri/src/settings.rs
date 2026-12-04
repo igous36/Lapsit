@@ -292,9 +292,15 @@ pub async fn ps_plugin_install(app: AppHandle) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
-/// PowerShell 单引号字符串：里面的单引号写两遍
+/// PowerShell 单引号字符串：里面的单引号写两遍。
+/// `\\?\` 开头的长路径（canonicalize 的结果）PowerShell 的 Join-Path、Test-Path 认不了，换回普通写法
 fn ps_quote(p: &Path) -> String {
-    format!("'{}'", p.to_string_lossy().replace('\'', "''"))
+    let s = p.to_string_lossy();
+    let s = match s.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => s.strip_prefix(r"\\?\").unwrap_or(&s).to_string(),
+    };
+    format!("'{}'", s.replace('\'', "''"))
 }
 
 /// 提权后运行的命令。脚本当文本读进来、作为脚本块运行，不受“禁止运行脚本”的执行策略（包括组策略设的）限制；
@@ -410,6 +416,8 @@ mod tests {
     #[test]
     fn paths_are_single_quoted() {
         assert_eq!(ps_quote(Path::new(r"C:\Users\O'Neil\Lapsit")), r"'C:\Users\O''Neil\Lapsit'");
+        assert_eq!(ps_quote(Path::new(r"\\?\D:\a\ps-plugin")), r"'D:\a\ps-plugin'");
+        assert_eq!(ps_quote(Path::new(r"\\?\UNC\nas\share\x")), r"'\\nas\share\x'");
         let cmd = elevated_command(Path::new(r"C:\L\ps-plugin\install-sideload.ps1"), Path::new(r"C:\L\ps-plugin"), Path::new(r"C:\L\lapsit-recorder.exe"), Path::new(r"C:\D\log.txt"));
         assert!(cmd.contains(r"-Source 'C:\L\ps-plugin' -Recorder 'C:\L\lapsit-recorder.exe' -Log 'C:\D\log.txt'"));
         assert!(launcher_command("QUJD", Path::new(r"C:\D\log.txt")).contains("-EncodedCommand QUJD'"));
