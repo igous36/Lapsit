@@ -351,11 +351,11 @@ fn encode_command(cmd: &str) -> String {
 fn install_outcome(code: Option<i32>, log_text: Option<&str>, log: &Path) -> Result<(), String> {
     let err = log_text.and_then(|t| t.lines().rev().find_map(|l| l.trim().strip_prefix("ERROR: ").map(str::to_string)));
     match (code, err) {
-        (Some(1223), _) => Err("已取消（需要管理员权限）".to_string()),
-        (_, Some(e)) => Err(format!("插件没有装上：{e}")),
+        (Some(1223), _) => Err("已取消：需要管理员权限".to_string()),
+        (_, Some(e)) => Err(format!("插件安装失败：{e}")),
         (Some(0), None) => Ok(()),
         (code, None) => Err(format!(
-            "插件没有装上：安装脚本异常退出（退出码 {}），可能被安全软件拦截了。日志：{}",
+            "插件安装失败：安装脚本异常退出（退出码 {}），可能已被安全软件拦截。日志：{}",
             code.map_or_else(|| "无".to_string(), |c| c.to_string()),
             log.display()
         )),
@@ -457,16 +457,16 @@ mod tests {
         let log = tmp.path().join("fail.log");
         let (code, text) = run(&empty, &log);
         let err = install_outcome(code, Some(&text), &log).unwrap_err();
-        assert!(err.starts_with("插件没有装上：读取插件文件时出错："), "{err}\n{text}");
+        assert!(err.starts_with("插件安装失败：读取插件文件时出错："), "{err}\n{text}");
     }
 
     #[test]
     fn outcome_reports_the_script_error() {
         let log = Path::new(r"C:\D\ps-plugin-install.log");
         assert_eq!(install_outcome(Some(0), Some("已复制到 X\r\n已登记到 Y\r\n"), log), Ok(()));
-        assert_eq!(install_outcome(Some(1223), None, log), Err("已取消（需要管理员权限）".into()));
+        assert_eq!(install_outcome(Some(1223), None, log), Err("已取消：需要管理员权限".into()));
         let text = "已复制到 X\r\nERROR: 登记到 C:\\ProgramData\\PS.json 时出错：拒绝访问。（第 60 行）\r\n";
-        assert_eq!(install_outcome(Some(1), Some(text), log), Err("插件没有装上：登记到 C:\\ProgramData\\PS.json 时出错：拒绝访问。（第 60 行）".into()));
+        assert_eq!(install_outcome(Some(1), Some(text), log), Err("插件安装失败：登记到 C:\\ProgramData\\PS.json 时出错：拒绝访问。（第 60 行）".into()));
         let e = install_outcome(Some(-1), None, log).unwrap_err();
         assert!(e.contains("退出码 -1") && e.contains("ps-plugin-install.log"), "{e}");
         assert!(install_outcome(None, None, log).unwrap_err().contains("退出码 无"));

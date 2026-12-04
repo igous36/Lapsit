@@ -303,7 +303,7 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
     case 'ps_plugin_install':
       if (q.get('plugin') === 'fail') {
         await new Promise((ok) => setTimeout(ok, 400));
-        throw '插件没有装上：复制插件文件到 C:\\Program Files\\Common Files\\Adobe\\UXP\\Plugins\\External\\com.artikit.lapsit_0.1.0时出错：对路径的访问被拒绝。（第 37 行）';
+        throw '插件安装失败：复制插件文件到 C:\\Program Files\\Common Files\\Adobe\\UXP\\Plugins\\External\\com.artikit.lapsit_0.1.0时出错：对路径的访问被拒绝。（第 37 行）';
       }
       return r(undefined);
     case 'artwork_rename':
