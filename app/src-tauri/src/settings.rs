@@ -242,12 +242,70 @@ pub struct PluginStatus {
     installed: &'static str,
     version: Option<String>,
     installed_version: Option<String>,
+    /// 本机装的、插件支持的 Photoshop（如“Adobe Photoshop 2025”），新的在前。启动时据此提示安装插件
+    photoshop: Vec<String>,
+}
+
+/// 插件要求 Photoshop 24.2（2023）及以上
+const MIN_PS_YEAR: u32 = 2023;
+
+/// 从安装目录名里挑出插件支持的 Photoshop：“Adobe Photoshop 2025” 这种按年份判断，
+/// 测试版（“Adobe Photoshop (Beta)”）总是新的。去重，年份新的在前
+fn supported_photoshop(dirs: impl IntoIterator<Item = PathBuf>) -> Vec<String> {
+    let mut found: Vec<(u32, String)> = Vec::new();
+    for d in dirs {
+        let Some(name) = d.file_name().and_then(|n| n.to_str()).map(|n| n.trim().to_string()) else { continue };
+        let Some(rest) = name.strip_prefix("Adobe Photoshop") else { continue };
+        let rest = rest.trim();
+        let year = if rest.to_ascii_lowercase().contains("beta") {
+            u32::MAX
+        } else {
+            match rest.split_whitespace().next().and_then(|y| y.parse::<u32>().ok()) {
+                Some(y) if y >= MIN_PS_YEAR => y,
+                _ => continue,
+            }
+        };
+        if !found.iter().any(|(_, n)| n.eq_ignore_ascii_case(&name)) {
+            found.push((year, name));
+        }
+    }
+    found.sort_by_key(|f| std::cmp::Reverse(f.0));
+    found.into_iter().map(|(_, n)| n).collect()
+}
+
+/// 本机装的 Photoshop：注册表里各版本的 ApplicationPath，加上 Program Files\Adobe 下的安装目录（都要有 Photoshop.exe）
+fn photoshop_installs() -> Vec<String> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(o) = reg(&["query", r"HKLM\SOFTWARE\Adobe\Photoshop", "/s", "/v", "ApplicationPath"]) {
+        for line in String::from_utf8_lossy(&o.stdout).lines() {
+            if let Some((_, v)) = line.split_once("REG_SZ") {
+                dirs.push(PathBuf::from(v.trim().trim_end_matches(['\\', '/'])));
+            }
+        }
+    }
+    for var in ["ProgramFiles", "ProgramW6432"] {
+        if let Some(pf) = std::env::var_os(var) {
+            if let Ok(rd) = std::fs::read_dir(PathBuf::from(pf).join("Adobe")) {
+                dirs.extend(rd.flatten().map(|e| e.path()));
+            }
+        }
+    }
+    supported_photoshop(dirs.into_iter().filter(|d| d.join("Photoshop.exe").is_file()))
 }
 
 #[tauri::command]
 pub fn ps_plugin_status(app: AppHandle) -> PluginStatus {
     let src = plugin_source(&app).and_then(|d| manifest(&d));
-    let mut st = PluginStatus { available: src.is_some() && cfg!(windows), installed: "none", version: src.as_ref().map(|s| s.1.clone()), installed_version: None };
+    let mut st = PluginStatus {
+        available: src.is_some() && cfg!(windows),
+        installed: "none",
+        version: src.as_ref().map(|s| s.1.clone()),
+        installed_version: None,
+        photoshop: photoshop_installs(),
+    };
     let (Some((id, ver)), Some(ext)) = (src, external_dir()) else { return st };
     if let Ok(rd) = std::fs::read_dir(&ext) {
         for e in rd.flatten() {
@@ -376,6 +434,11 @@ pub fn open_location(app: AppHandle, what: String) -> Result<(), String> {
         // 手动安装 PS 插件时用：安装目录里的 ps-plugin（有 install-sideload.ps1），和上次安装的日志
         "plugin" => plugin_source(&app).ok_or("安装包未包含 Photoshop 插件")?,
         "plugin-log" => paths::data_dir().join("ps-plugin-install.log"),
+        "export" => {
+            let d = crate::export::export_dir(&app);
+            std::fs::create_dir_all(&d).map_err(|e| format!("无法创建 {}：{e}", d.display()))?;
+            d
+        }
         _ => return Err("未知位置".into()),
     };
     if !p.exists() {
@@ -458,6 +521,15 @@ mod tests {
         let (code, text) = run(&empty, &log);
         let err = install_outcome(code, Some(&text), &log).unwrap_err();
         assert!(err.starts_with("插件安装失败：读取插件文件时出错："), "{err}\n{text}");
+    }
+
+    #[test]
+    fn picks_supported_photoshop_versions() {
+        // 正斜杠：两个平台都认作分隔符
+        let dirs = ["C:/Program Files/Adobe/Adobe Photoshop 2022", "C:/Program Files/Adobe/Adobe Photoshop 2025", "D:/Apps/Adobe Photoshop 2023", "C:/Program Files/Adobe/Adobe Photoshop (Beta)", "C:/Program Files/Adobe/Adobe Illustrator 2025", "C:/Program Files/Adobe/Adobe Photoshop 2025"];
+        let got = supported_photoshop(dirs.iter().map(PathBuf::from));
+        assert_eq!(got, ["Adobe Photoshop (Beta)", "Adobe Photoshop 2025", "Adobe Photoshop 2023"]);
+        assert!(supported_photoshop([PathBuf::from("C:/Adobe/Adobe Photoshop CC 2019")]).is_empty());
     }
 
     #[test]

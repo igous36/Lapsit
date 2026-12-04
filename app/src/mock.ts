@@ -7,6 +7,7 @@ import type { ArtworkDetail, ArtworkSummary, Config, ExportRequest, FrameRow, Se
 import type { UpdateHandle } from './updater';
 
 const q = new URLSearchParams(location.search);
+const mockPrefs: { exportDir: string | null; [k: string]: unknown } = { ffmpegPath: null, closeToTray: false, autoUpdate: true, exportDir: null, pluginPromptDismissed: null };
 const stateParam = q.get('state') ?? 'recording';
 const empty = q.has('empty');
 const HOUR = 3_600_000;
@@ -245,7 +246,7 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
       return r({ total: a.frames, used: Math.min(a.frames, Math.round(secs * (req.format === 'gif' ? 15 : req.options.fps) * 0.4)), width: w, height: h, secs });
     }
     case 'export_default_path':
-      return r(`C:\\Users\\Illustrator\\Videos\\Lapsit\\${String(args.name).replace(/\.\w+$/, '')}-20261203.${args.format}`);
+      return r(`${mockPrefs.exportDir ?? 'C:\\Users\\Illustrator\\Videos\\Lapsit'}\\${String(args.name).replace(/\.\w+$/, '')}-20261203.${args.format}`);
     case 'export_start': {
       let p = 0;
       exportTimer = window.setInterval(() => {
@@ -291,9 +292,21 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
     case 'autostart_get':
       return r(false);
     case 'ps_plugin_status':
-      return r({ available: true, installed: 'current', version: '0.1.0', installedVersion: '0.1.0' });
+      // ?ps=new 没装插件、?ps=old 插件版本旧：启动时会弹安装提示
+      return r({
+        available: true,
+        installed: q.get('ps') === 'new' ? 'none' : q.get('ps') === 'old' ? 'outdated' : 'current',
+        version: '0.2.1',
+        installedVersion: q.get('ps') === 'new' ? null : q.get('ps') === 'old' ? '0.2.0' : '0.2.1',
+        photoshop: ['Adobe Photoshop 2025'],
+      });
     case 'prefs_get':
-      return r({ ffmpegPath: null, closeToTray: false, autoUpdate: true });
+      return r({ ...mockPrefs });
+    case 'prefs_set':
+      Object.assign(mockPrefs, args.prefs);
+      return r(undefined);
+    case 'export_dir_get':
+      return r({ path: mockPrefs.exportDir ?? 'C:\\Users\\Illustrator\\Videos\\Lapsit', custom: mockPrefs.exportDir !== null });
     case 'binding_preview': {
       const a = arts.find((x) => x.app.toLowerCase() === String(args.process).toLowerCase() && !x.canvas);
       return r(a ? { path: framePathOf(a, a.frames - 1, 'frames'), width: a.w, height: a.h, artwork: a.name } : null);

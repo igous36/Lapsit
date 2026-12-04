@@ -9,6 +9,7 @@ import { el, I, iconButton, svgIcon } from './dom';
 import { appName, duration } from './format';
 import { current as currentSnap, initRecorder, liveActiveMs, subscribe } from './recorder';
 import { applyTheme } from './theme';
+import { offerPluginInstall } from './plugin';
 import { initUpdates, startUpdate, updater } from './update';
 import { showsUpdateRow, updateRowLabel } from './update-labels';
 import { percentOf } from './updater';
@@ -92,6 +93,8 @@ async function main(): Promise<void> {
     updateBtn.style.setProperty('--update-p', String((p ?? 0) / 100));
   });
   initUpdates();
+  // 装了 Photoshop 却没装插件（首次安装后第一次打开、或插件随更新有了新版本）：提示安装
+  window.setTimeout(() => void offerPluginInstall(), 1200);
 
   let current: Tab | null = null;
   function go(tab: Tab, artworkId?: string): void {

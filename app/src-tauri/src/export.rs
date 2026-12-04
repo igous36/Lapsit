@@ -5,7 +5,7 @@ use crate::{ffmpeg_setup, paths};
 use lapsit_core::ffmpeg::{self, Encoder, FfmpegError};
 use lapsit_core::plan::{plan, ExportOptions, RenderPlan};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
@@ -79,15 +79,36 @@ pub async fn export_estimate(req: ExportRequest) -> Result<Estimate, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// 默认的输出位置：“视频\Lapsit\<作品名>-<日期>.mp4”，重名自动加序号
+/// 导出的默认文件夹：设置里指定的，没指定就是“视频\Lapsit”
+pub fn export_dir(app: &AppHandle) -> PathBuf {
+    match crate::prefs::load().export_dir.filter(|d| Path::new(d).is_absolute()) {
+        Some(d) => PathBuf::from(d),
+        None => default_export_dir(app),
+    }
+}
+
+fn default_export_dir(app: &AppHandle) -> PathBuf {
+    app.path().video_dir().or_else(|_| app.path().download_dir()).unwrap_or_else(|_| std::env::temp_dir()).join("Lapsit")
+}
+
+/// 设置页显示用：当前的导出文件夹，以及是不是自己指定的
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportDir {
+    path: String,
+    custom: bool,
+}
+
+#[tauri::command]
+pub fn export_dir_get(app: AppHandle) -> ExportDir {
+    let custom = crate::prefs::load().export_dir.is_some_and(|d| Path::new(&d).is_absolute());
+    ExportDir { path: export_dir(&app).display().to_string(), custom }
+}
+
+/// 默认的输出位置：“<导出文件夹>\<作品名>-<日期>.mp4”，重名自动加序号
 #[tauri::command]
 pub fn export_default_path(app: AppHandle, name: String, format: Format) -> String {
-    let dir = app
-        .path()
-        .video_dir()
-        .or_else(|_| app.path().download_dir())
-        .unwrap_or_else(|_| std::env::temp_dir())
-        .join("Lapsit");
+    let dir = export_dir(&app);
     let stem: String = name
         .rsplit_once('.')
         .map(|(s, _)| s)
