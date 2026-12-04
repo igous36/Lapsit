@@ -34,23 +34,23 @@ pub fn config_get(app: AppHandle) -> Result<ConfigView, String> {
 fn validate(cfg: &Config) -> Result<(), String> {
     for (i, b) in cfg.bindings.iter().enumerate() {
         if b.name.trim().is_empty() || b.process.trim().is_empty() {
-            return Err("绑定的软件要有名称和进程名".into());
+            return Err("请填写软件名称和进程名".into());
         }
         if cfg.bindings[..i].iter().any(|o| o.process.eq_ignore_ascii_case(&b.process)) {
-            return Err(format!("{} 绑定了两次", b.process));
+            return Err(format!("{} 已重复绑定", b.process));
         }
         if let Some(c) = b.crop {
             let ok = |v: f32| (0.0..=1.0).contains(&v);
             if !(ok(c.x) && ok(c.y) && c.width > 0.01 && c.height > 0.01 && c.x + c.width <= 1.001 && c.y + c.height <= 1.001) {
-                return Err(format!("{} 的画布区域超出了窗口", b.name));
+                return Err(format!("{} 的画布区域超出窗口范围", b.name));
             }
         }
     }
     if !(50..=100).contains(&cfg.jpeg_quality) {
-        return Err("画质要在 50–100 之间".into());
+        return Err("画质须在 50–100 之间".into());
     }
     if cfg.gate.min_interval_ms < 250 {
-        return Err("存帧间隔至少 0.25 秒".into());
+        return Err("存帧间隔不得小于 0.25 秒".into());
     }
     Ok(())
 }
@@ -100,7 +100,7 @@ pub async fn store_move(app: AppHandle, new_dir: String, move_existing: bool) ->
     tauri::async_runtime::spawn_blocking(move || {
         let new_dir = PathBuf::from(new_dir.trim());
         if !new_dir.is_absolute() {
-            return Err("请选一个完整的文件夹路径".to_string());
+            return Err("请选择完整的文件夹路径".to_string());
         }
         let mut cfg = paths::load_config()?;
         let old_dir = paths::store_dir(&cfg);
@@ -108,11 +108,11 @@ pub async fn store_move(app: AppHandle, new_dir: String, move_existing: bool) ->
             return Ok(());
         }
         if new_dir.starts_with(&old_dir) || old_dir.starts_with(&new_dir) && move_existing {
-            return Err("新位置不能在原来的帧仓库里面，也不能是它的上级".into());
+            return Err("新位置不能位于原帧仓库内，也不能是其上级目录".into());
         }
         if let Some(s) = recorder::status() {
             if s.state != lapsit_core::activity::RecState::Idle {
-                return Err("正在录制，请先停止录制再搬帧仓库".into());
+                return Err("正在录制，请停止录制后再迁移帧仓库".into());
             }
         }
         let was_running = recorder::is_running();
@@ -120,7 +120,7 @@ pub async fn store_move(app: AppHandle, new_dir: String, move_existing: bool) ->
         let result = (|| -> Result<(), String> {
             if move_existing && old_dir.join("artworks").is_dir() {
                 if new_dir.join("artworks").exists() && !is_empty_dir(&new_dir.join("artworks")) {
-                    return Err("新位置里已经有作品了，请选一个空文件夹".into());
+                    return Err("目标位置已包含作品，请选择空文件夹".into());
                 }
                 if new_dir.exists() && is_empty_dir(&new_dir) {
                     let _ = std::fs::remove_dir(&new_dir);
@@ -140,7 +140,7 @@ pub async fn store_move(app: AppHandle, new_dir: String, move_existing: bool) ->
                         }
                     };
                     copy_tree(&old_dir, &new_dir, &mut done, &mut tick).map_err(|e| {
-                        format!("复制失败（原来的帧仓库没动）：{e}")
+                        format!("复制失败（原帧仓库未改动）：{e}")
                     })?;
                     let _ = app.emit("store-move-progress", MoveProgress { done: total, total });
                     if let Err(e) = std::fs::remove_dir_all(&old_dir) {
@@ -148,7 +148,7 @@ pub async fn store_move(app: AppHandle, new_dir: String, move_existing: bool) ->
                     }
                 }
             } else {
-                std::fs::create_dir_all(&new_dir).map_err(|e| format!("建不了 {}：{e}", new_dir.display()))?;
+                std::fs::create_dir_all(&new_dir).map_err(|e| format!("无法创建 {}：{e}", new_dir.display()))?;
             }
             let default = paths::data_dir().join("store");
             cfg.store_dir = if new_dir == default { None } else { Some(new_dir.clone()) };
@@ -193,10 +193,10 @@ pub fn autostart_get() -> bool {
 #[tauri::command]
 pub fn autostart_set(on: bool) -> Result<(), String> {
     if !cfg!(windows) {
-        return Err("只支持 Windows".into());
+        return Err("仅支持 Windows".into());
     }
     if on {
-        let exe = paths::recorder_exe().ok_or("找不到 lapsit-recorder.exe")?;
+        let exe = paths::recorder_exe().ok_or("未找到 lapsit-recorder.exe")?;
         let value = format!("\"{}\"", exe.display());
         let o = reg(&["add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", &value, "/f"]).map_err(|e| e.to_string())?;
         if !o.status.success() {
@@ -269,8 +269,8 @@ pub fn ps_plugin_status(app: AppHandle) -> PluginStatus {
 /// 失败时安装脚本把出错的步骤和原因写进 `<数据目录>/ps-plugin-install.log`，这里把它原样报给界面。
 #[tauri::command]
 pub async fn ps_plugin_install(app: AppHandle) -> Result<(), String> {
-    let dir = plugin_source(&app).ok_or("安装包里没有 PS 插件")?;
-    let recorder = paths::recorder_exe().ok_or("找不到 lapsit-recorder.exe")?;
+    let dir = plugin_source(&app).ok_or("安装包未包含 Photoshop 插件")?;
+    let recorder = paths::recorder_exe().ok_or("未找到 lapsit-recorder.exe")?;
     let log = paths::data_dir().join("ps-plugin-install.log");
     tauri::async_runtime::spawn_blocking(move || {
         let _ = std::fs::create_dir_all(paths::data_dir());
@@ -324,7 +324,7 @@ fn launcher_command(encoded: &str, log: &Path) -> String {
         "try {{ $p = Start-Process powershell -Verb RunAs -Wait -PassThru -WindowStyle Hidden \
          -ArgumentList '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}'; exit $p.ExitCode }} \
          catch {{ $e = $_.Exception; while ($e) {{ if ($e.NativeErrorCode -eq 1223) {{ exit 1223 }}; $e = $e.InnerException }}; \
-         [IO.File]::AppendAllText({log}, 'ERROR: 没能以管理员身份启动安装脚本：' + $_.Exception.Message + [Environment]::NewLine); exit 2 }}",
+         [IO.File]::AppendAllText({log}, 'ERROR: 无法以管理员身份启动安装脚本：' + $_.Exception.Message + [Environment]::NewLine); exit 2 }}",
         log = ps_quote(log),
     )
 }
@@ -374,12 +374,12 @@ pub fn open_location(app: AppHandle, what: String) -> Result<(), String> {
         "log" => paths::data_dir().join("recorder.log"),
         "ffmpeg" => paths::ffmpeg_dir(),
         // 手动安装 PS 插件时用：安装目录里的 ps-plugin（有 install-sideload.ps1），和上次安装的日志
-        "plugin" => plugin_source(&app).ok_or("安装包里没有 PS 插件")?,
+        "plugin" => plugin_source(&app).ok_or("安装包未包含 Photoshop 插件")?,
         "plugin-log" => paths::data_dir().join("ps-plugin-install.log"),
         _ => return Err("未知位置".into()),
     };
     if !p.exists() {
-        return Err(format!("{} 还不存在", p.display()));
+        return Err(format!("{} 不存在", p.display()));
     }
     app.opener().open_path(p.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
@@ -398,7 +398,7 @@ pub fn open_media(app: AppHandle, path: String) -> Result<(), String> {
         .and_then(|e| e.to_str())
         .is_some_and(|e| ["mp4", "gif"].contains(&e.to_ascii_lowercase().as_str()));
     if !ok {
-        return Err("只能打开导出的视频".into());
+        return Err("仅支持打开导出的视频".into());
     }
     app.opener().open_path(path, None::<&str>).map_err(|e| e.to_string())
 }

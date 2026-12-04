@@ -58,7 +58,7 @@ pub struct Estimate {
 }
 
 fn make_plan(req: &ExportRequest) -> Result<(RenderPlan, usize), String> {
-    let store = paths::open_store()?.ok_or("帧仓库还是空的")?;
+    let store = paths::open_store()?.ok_or("帧仓库为空")?;
     let frames = store.frames(&req.artwork_id).map_err(|e| e.to_string())?;
     let mut opts = req.options.clone();
     if req.format == Format::Gif {
@@ -136,12 +136,12 @@ struct Failed {
 pub fn export_start(app: AppHandle, state: tauri::State<'_, ExportState>, req: ExportRequest, out: String) -> Result<(), String> {
     let mut slot = state.cancel.lock().expect("锁");
     if slot.is_some() {
-        return Err("已有一个导出在进行".into());
+        return Err("已有导出任务正在进行".into());
     }
-    let ff = ffmpeg_setup::current().ok_or("还没有 ffmpeg，请先在设置里下载或指定")?;
+    let ff = ffmpeg_setup::current().ok_or("未找到 ffmpeg，请在设置中下载或指定")?;
     let out = PathBuf::from(out);
     if let Some(dir) = out.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("建不了输出文件夹：{e}"))?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("无法创建输出文件夹：{e}"))?;
     }
     let cancel = Arc::new(AtomicBool::new(false));
     *slot = Some(cancel.clone());

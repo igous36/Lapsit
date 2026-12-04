@@ -19,7 +19,7 @@ $step = "检查管理员权限"
 try {
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw "没有管理员权限，请用管理员身份运行的 PowerShell 运行"
+        throw "需要管理员权限，请以管理员身份运行 PowerShell"
     }
 
     $step = "读取插件文件"
@@ -44,7 +44,7 @@ try {
         [IO.File]::WriteAllText((Join-Path $dest "recorder.json"), $recorderJson, (New-Object Text.UTF8Encoding $false))
         Say "录制服务位置：$Recorder"
     } else {
-        Say "没找到录制服务 $Recorder，插件启动时没法自动拉起它（手动运行一次录制服务后插件会记住位置）。"
+        Say "未找到录制服务 $Recorder。插件将无法自动启动录制服务，手动运行一次录制服务后插件会记录其位置。"
     }
 
     $infoDir = Join-Path $env:ProgramData "Adobe\UXP\PluginsInfo\v1"
@@ -60,7 +60,7 @@ try {
             try {
                 $parsed = $text | ConvertFrom-Json
             } catch {
-                throw "PS.json 不是有效的 JSON，没有改动它（$info）"
+                throw "PS.json 不是有效的 JSON，未做修改（$info）"
             }
             $plugins = @($parsed.plugins | Where-Object { $_ -and $_.pluginId -ne $id })
         }

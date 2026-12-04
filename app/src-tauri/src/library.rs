@@ -119,7 +119,7 @@ pub struct ArtworkDetail {
 #[tauri::command]
 pub async fn artwork_detail(app: AppHandle, id: String) -> Result<ArtworkDetail, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let store = paths::open_store()?.ok_or("帧仓库还是空的")?;
+        let store = paths::open_store()?.ok_or("帧仓库为空")?;
         assets::allow_store(&app, store.root());
         let meta = store.artwork(&id).map_err(|e| e.to_string())?;
         let summary = summarize(&store, &meta)?;
@@ -153,7 +153,7 @@ pub async fn artwork_detail(app: AppHandle, id: String) -> Result<ArtworkDetail,
 }
 
 fn writable_store() -> Result<Store, String> {
-    paths::open_store()?.ok_or_else(|| "帧仓库还是空的".to_string())
+    paths::open_store()?.ok_or_else(|| "帧仓库为空".to_string())
 }
 
 #[tauri::command]

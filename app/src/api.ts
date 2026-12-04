@@ -204,7 +204,7 @@ let invokeImpl: Invoke = (cmd, args) => tauriInvoke(cmd, args);
 let listenImpl: Listen = async (event, cb) => tauriListen(event, (e) => cb(e.payload as never));
 let srcImpl: (path: string) => string = (p) => convertFileSrc(p);
 let checkImpl: CheckUpdate = async () => {
-  if (!isTauri()) throw new Error('只有桌面版能检查更新');
+  if (!isTauri()) throw new Error('仅桌面版支持检查更新');
   const { check } = await import('@tauri-apps/plugin-updater');
   return check({ timeout: 30000 });
 };

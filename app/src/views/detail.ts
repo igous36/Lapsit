@@ -41,7 +41,7 @@ export class DetailView {
     exportBtn.addEventListener('click', () => this.d && void this.sheet.open(this.d));
     const renameBtn = iconButton(I.pencil, '重命名');
     renameBtn.addEventListener('click', () => void this.rename());
-    const mergeBtn = iconButton(I.merge, '合并到另一张作品');
+    const mergeBtn = iconButton(I.merge, '合并到其他作品');
     mergeBtn.addEventListener('click', () => void this.merge());
     const folderBtn = iconButton(I.folder, '在资源管理器中显示');
     folderBtn.addEventListener('click', () => {
@@ -153,7 +153,7 @@ export class DetailView {
     if (!d || !f) {
       this.img.removeAttribute('src');
       this.frameLabel.textContent = '0 / 0';
-      this.timeLabel.textContent = '没有帧';
+      this.timeLabel.textContent = '无帧';
       return;
     }
     this.range.value = String(i);
@@ -163,7 +163,7 @@ export class DetailView {
     clearTimeout(this.fullTimer);
     if (!full) this.fullTimer = window.setTimeout(() => !this.playing && (this.img.src = fileSrc(framePath(d, f, 'frames'))), 150);
     this.frameLabel.textContent = `${count(i + 1)} / ${count(this.frames.length)}`;
-    this.timeLabel.textContent = `活跃 ${duration(f.a)} · ${dateTime(f.t)} · ${f.w}×${f.h}${f.j ? ' · 视图跳动' : ''}`;
+    this.timeLabel.textContent = `活跃 ${duration(f.a)} · ${dateTime(f.t)} · ${f.w}×${f.h}${f.j ? ' · 视图跳变' : ''}`;
   }
 
   private togglePlay(): void {
@@ -211,7 +211,7 @@ export class DetailView {
               el('div', { class: 'session__meta' }, [
                 `${durationWords(s.active_ms)} · ${count(s.frames)} 帧 · ${sourceName(s.source)}`,
                 live ? el('span', { class: 'badge badge--live' }, ['录制中']) : null,
-                s.recovered ? el('span', { class: 'badge', title: '上次没有正常结束（比如断电），已自动修复' }, ['已修复']) : null,
+                s.recovered ? el('span', { class: 'badge', title: '会话未正常结束（如断电），已自动修复' }, ['已修复']) : null,
               ]),
             ]),
           ]);
@@ -223,18 +223,18 @@ export class DetailView {
             }
           });
           if (s.closed) {
-            const del = iconButton(I.trash, '删除这次录制', 'icon-btn--small');
+            const del = iconButton(I.trash, '删除此次录制', 'icon-btn--small');
             del.addEventListener('click', async () => {
               const ok = await confirmDialog({
-                title: '删除这次录制',
-                message: `删除 ${dateTime(s.started_ms)} 开始的这次录制（${count(s.frames)} 帧）。删除后无法恢复。`,
+                title: '删除此次录制',
+                message: `将删除 ${dateTime(s.started_ms)} 开始的录制（${count(s.frames)} 帧）。此操作无法撤销。`,
                 ok: '删除',
                 danger: true,
               });
               if (!ok) return;
               try {
                 await api.removeSession(d.summary.id, s.id);
-                toast('已删除这次录制');
+                toast('已删除录制');
                 this.changed();
                 if (d.sessions.length === 1) this.back();
                 else void this.load(d.summary.id);
@@ -266,12 +266,12 @@ export class DetailView {
   private async merge(): Promise<void> {
     const d = this.d;
     if (!d) return;
-    if (isRecording(d.summary.id)) return toast('正在录制这张作品，请先停止录制');
+    if (isRecording(d.summary.id)) return toast('该作品正在录制，请先停止录制');
     const others = this.allArtworks().filter((a) => a.id !== d.summary.id);
-    if (others.length === 0) return toast('没有其他作品可以合并');
+    if (others.length === 0) return toast('没有可合并的作品');
     const target = await pickDialog({
-      title: '合并到另一张作品',
-      message: `把“${d.summary.name}”的全部录制并进所选作品，按时间接成一条时间线。适合未保存的文档后来存成文件、被认成了两张画的情况。以后再录到“${d.summary.name}”时也会接到所选作品上。`,
+      title: '合并到其他作品',
+      message: `将“${d.summary.name}”的全部录制合并至所选作品，按时间顺序组成一条时间线。适用于未保存的文档保存后被识别为两件作品的情况。此后“${d.summary.name}”的新录制也将归入所选作品。`,
       items: others.map((a) => ({ value: a.id, label: a.name, sub: `${appName(a.app)} · ${relativeDay(a.lastMs)} · ${durationWords(a.activeMs)}`, thumb: a.cover ? fileSrc(a.cover) : null })),
       ok: '合并',
     });
@@ -289,10 +289,10 @@ export class DetailView {
   private async remove(): Promise<void> {
     const d = this.d;
     if (!d) return;
-    if (isRecording(d.summary.id)) return toast('正在录制这张作品，请先停止录制');
+    if (isRecording(d.summary.id)) return toast('该作品正在录制，请先停止录制');
     const ok = await confirmDialog({
       title: '删除作品',
-      message: `删除“${d.summary.name}”的全部录制（${count(d.summary.frames)} 帧，${bytes(d.summary.bytes)}）。已经导出的视频不受影响。删除后无法恢复。`,
+      message: `将删除“${d.summary.name}”的全部录制（${count(d.summary.frames)} 帧，${bytes(d.summary.bytes)}）。已导出的视频不受影响。此操作无法撤销。`,
       ok: '删除',
       danger: true,
     });

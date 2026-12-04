@@ -8,10 +8,10 @@ import { liveActiveMs, onFrameSaved, subscribe } from '../recorder';
 import type { View } from '../main';
 
 const PAUSE_TEXT: Record<string, { label: string; detail: string }> = {
-  manual: { label: '手动暂停', detail: '点“继续”恢复录制。' },
-  no_input: { label: '无输入', detail: '一段时间没有键盘、鼠标或数位笔输入，自动暂停；落笔后自动继续。' },
-  unfocused: { label: '窗口不在前台', detail: '绘画软件不在前台时不录；切回去后自动继续。' },
-  blocked_app: { label: '隐私暂停', detail: '隐私应用（如密码管理器）在前台，自动暂停。' },
+  manual: { label: '手动暂停', detail: '点击“继续”恢复录制。' },
+  no_input: { label: '无输入', detail: '超过设定时长无键盘、鼠标或数位板输入，已自动暂停。恢复输入后自动继续。' },
+  unfocused: { label: '窗口不在前台', detail: '绘画软件位于后台时暂停录制，切回前台后自动继续。' },
+  blocked_app: { label: '隐私暂停', detail: '隐私应用（如密码管理器）位于前台，已自动暂停。' },
 };
 
 export class RecordView implements View {
@@ -44,7 +44,7 @@ export class RecordView implements View {
     ]);
     const allLink = el('button', { type: 'button', class: 'link' }, ['全部作品']);
     allLink.addEventListener('click', () => this.openArtwork(''));
-    this.recentWrap = el('div', { class: 'recent' }, [el('div', { class: 'section-head' }, [el('h2', {}, ['最近的作品']), allLink]), this.recent]);
+    this.recentWrap = el('div', { class: 'recent' }, [el('div', { class: 'section-head' }, [el('h2', {}, ['最近作品']), allLink]), this.recent]);
     this.root.append(el('div', { class: 'record-grid' }, [live, side]), this.service, this.recentWrap);
   }
 
@@ -116,13 +116,13 @@ export class RecordView implements View {
         el('p', { class: 'empty__title' }, [running ? '等待绘画软件' : '录制服务未运行']),
         el('p', { class: 'empty__text' }, [
           running
-            ? '打开已绑定的绘画软件和文档后自动开始录制，只保存画面有变化的帧。'
-            : 'Photoshop 插件会在 PS 启动时拉起录制服务；其他软件可在设置里开启“开机时启动录制服务”。',
+            ? '在已绑定的绘画软件中打开文档后自动开始录制，仅保存画面有变化的帧。'
+            : '已安装 Photoshop 插件时，录制服务随 Photoshop 启动。其他软件请在设置中开启“开机时启动”。',
         ]),
       ]),
     );
     if (last && this.preview.hidden === false) {
-      this.liveBadges.replaceChildren(el('span', { class: 'badge' }, [`上次：${last.name}`]));
+      this.liveBadges.replaceChildren(el('span', { class: 'badge' }, [`上次录制：${last.name}`]));
     }
   }
 
@@ -145,11 +145,11 @@ export class RecordView implements View {
     if (!snap.running) {
       this.stateLabel.textContent = '录制服务未运行';
       this.artName.textContent = '';
-      this.stateDetail.textContent = '录制服务是独立的后台进程，关掉 Lapsit 也照常录制。';
+      this.stateDetail.textContent = '录制服务为独立后台进程，关闭 Lapsit 不影响录制。';
     } else if (!s || s.state.kind === 'idle') {
       this.stateLabel.textContent = '待机';
       this.artName.textContent = '';
-      this.stateDetail.textContent = '打开已绑定的绘画软件和文档后自动开始录制。';
+      this.stateDetail.textContent = '在已绑定的绘画软件中打开文档后自动开始录制。';
     } else {
       const paused = s.state.kind === 'paused' ? PAUSE_TEXT[s.state.reason] : null;
       this.stateLabel.textContent = paused ? `已暂停 · ${paused.label}` : '录制中';
@@ -162,7 +162,7 @@ export class RecordView implements View {
     if (s && s.state.kind !== 'idle') {
       rows.push(['活跃时长', duration(liveActiveMs(s)), 'active']);
       rows.push(['本次帧数', count(s.frames)]);
-      rows.push(['开始于', s.session_started_ms ? dateTime(s.session_started_ms).slice(11) : '—']);
+      rows.push(['开始时间', s.session_started_ms ? dateTime(s.session_started_ms).slice(11) : '—']);
       rows.push(['来源', sourceName(s.source) || '—']);
     }
     this.stats.replaceChildren(
@@ -230,14 +230,14 @@ export class RecordView implements View {
     const toggle = button(paused ? '继续' : '暂停', 'primary', paused ? I.play : I.pause);
     toggle.addEventListener('click', this.act(() => api.call({ cmd: paused ? 'resume' : 'pause' })));
     const stop = button('停止', 'secondary', I.stop);
-    stop.addEventListener('click', this.act(() => api.call({ cmd: 'stop' }), '已停止录制，同一文档不会立即重新开始'));
-    const undo = el('div', { class: 'undo' }, [el('span', { class: 'undo__label' }, ['撤回最近'])]);
+    stop.addEventListener('click', this.act(() => api.call({ cmd: 'stop' }), '录制已停止，当前文档不会立即重新开始录制'));
+    const undo = el('div', { class: 'undo' }, [el('span', { class: 'undo__label' }, ['删除最近'])]);
     for (const m of [1, 5, 10]) {
       const b = el('button', { type: 'button', class: 'chip' }, [`${m} 分钟`]);
       b.addEventListener('click', async () => {
         const ok = await confirmDialog({
           title: `删除最近 ${m} 分钟的帧`,
-          message: '只删除这次会话里最近录下的帧，删除后无法恢复。适合误录了隐私内容或不想保留的过程。',
+          message: '仅删除当前会话中最近录制的帧，此操作无法撤销。可用于移除误录的隐私内容。',
           ok: '删除',
           danger: true,
         });
@@ -262,8 +262,8 @@ export class RecordView implements View {
         const ok = await confirmDialog({
           title: '退出录制服务',
           message: recording
-            ? '正在录制，退出会正常结束这次会话。下次打开 Photoshop（装了插件）或在这里启动时再继续。'
-            : '退出后不再自动录制。下次打开 Photoshop（装了插件）或在这里启动时再继续。',
+            ? '当前会话将正常结束。录制服务将在下次启动 Photoshop（已安装插件）或在此手动启动时恢复。'
+            : '退出后停止自动录制。录制服务将在下次启动 Photoshop（已安装插件）或在此手动启动时恢复。',
           ok: '退出',
         });
         if (ok) this.act(() => api.call({ cmd: 'shutdown' }))();
