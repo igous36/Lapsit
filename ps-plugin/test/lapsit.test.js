@@ -191,6 +191,77 @@ test("断开后自动重连", async () => {
   assert.strictEqual(l.status().connected, true);
 });
 
+test("只取录制服务指定的那张画，切到别的画布不发帧", async () => {
+  const h = harness();
+  const l = createLapsit(h.env);
+  l.start();
+  const ws = h.sockets[0];
+  ws.open();
+  ws.msg({ type: "config", min_interval_ms: 0, max_edge: 3072 });
+  ws.msg({ type: "state", capturing: true, doc_title: "sky.psd" });
+  await h.advance(400);
+  assert.strictEqual(h.grabs.length, 1, "开录先取正在录的那张");
+  assert.strictEqual(l.status().otherDoc, false);
+
+  // 同一个 PS 里切到另一张画布：activeDocument 变了，但那张画不归这次录制
+  h.doc.id = 9;
+  h.doc.title = "moon.psd";
+  h.doc.historyId = 1;
+  l.onEdit();
+  await h.advance(3000);
+  assert.strictEqual(h.grabs.length, 1, "别的画布不取图");
+  assert.strictEqual(ws.json().filter((m) => m.type === "frame").length, 1);
+  assert.strictEqual(l.status().otherDoc, true);
+
+  // 切回正在录的那张：接着取
+  h.doc.id = 7;
+  h.doc.title = "sky.psd";
+  h.doc.historyId = 2;
+  await h.advance(1500);
+  assert.strictEqual(h.grabs.length, 2);
+  assert.strictEqual(l.status().otherDoc, false);
+});
+
+test("录制服务换到另一个窗口的画布时，按新文档取一张", async () => {
+  const h = harness();
+  const l = createLapsit(h.env);
+  l.start();
+  const ws = h.sockets[0];
+  ws.open();
+  ws.msg({ type: "config", min_interval_ms: 0, max_edge: 3072 });
+  ws.msg({ type: "state", capturing: true, doc_title: "sky.psd" });
+  await h.advance(400);
+  assert.strictEqual(h.grabs.length, 1);
+
+  // 用户选了另一个窗口：服务把要录的文档换成 moon，PS 里激活的正是 moon
+  h.doc.id = 9;
+  h.doc.title = "moon.psd";
+  h.doc.historyId = 3;
+  ws.msg({ type: "state", capturing: true, doc_title: "moon.psd" });
+  await h.advance(400);
+  assert.strictEqual(h.grabs.length, 2);
+  assert.strictEqual(h.grabs[1].historyId, 3);
+  assert.strictEqual(l.status().otherDoc, false);
+});
+
+test("暂停时不再报告“当前画布不属于所录窗口”", async () => {
+  const h = harness();
+  const l = createLapsit(h.env);
+  l.start();
+  const ws = h.sockets[0];
+  ws.open();
+  ws.msg({ type: "config", min_interval_ms: 0, max_edge: 3072 });
+  ws.msg({ type: "state", capturing: true, doc_title: "sky.psd" });
+  await h.advance(400);
+  h.doc.title = "moon.psd";
+  l.onEdit();
+  await h.advance(1000);
+  assert.strictEqual(l.status().otherDoc, true);
+  ws.msg({ type: "state", capturing: false, doc_title: "sky.psd" });
+  assert.strictEqual(l.status().otherDoc, false);
+  assert.strictEqual(l.status().capturing, false);
+});
+
 test("读画布时取整层缩略图，不让 PS 缩到任意尺寸", () => {
   assert.strictEqual(pyramidSize(2000, 1500, 3072), null);
   assert.strictEqual(pyramidSize(3072, 100, 3072), null);

@@ -4,7 +4,7 @@ const { app, core, action, imaging } = require("photoshop");
 const uxp = require("uxp");
 const { createLapsit, pyramidSize } = require("./lapsit.js");
 
-const PLUGIN_VERSION = "0.1.0";
+const PLUGIN_VERSION = "0.1.1";
 const SERVICE_URL = "ws://127.0.0.1:47810";
 
 function activeDoc() {
@@ -88,7 +88,15 @@ function render(s) {
   };
   set("conn", s.connected ? "已连接录制服务" : "未连接录制服务", s.connected ? "ok" : "muted");
   const idle = s.launching ? "正在启动录制服务…" : "未连接时不读取画布。";
-  set("state", !s.connected ? idle : s.capturing ? "录制中" : "待机（未录制或已暂停）", s.capturing ? "rec" : "muted");
+  // 多开文档窗口时，用户切到别的画布：那张画不归这次录制，插件不取图
+  const stateText = !s.connected
+    ? idle
+    : !s.capturing
+      ? "待机（未录制或已暂停）"
+      : s.otherDoc
+        ? "录制中 · 当前画布不属于所录窗口"
+        : "录制中";
+  set("state", stateText, s.capturing && !s.otherDoc ? "rec" : "muted");
   const button = document.getElementById("launch");
   if (button) button.style.display = s.connected || s.launching ? "none" : "";
   set("stats", s.sent > 0 ? `已发送 ${s.sent} 帧 · 上次读取耗时 ${s.lastMs} ms` : "");

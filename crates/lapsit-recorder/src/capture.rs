@@ -11,6 +11,8 @@ use lapsit_core::frame::RelRect;
 pub trait CaptureBackend: Send {
     fn start(&self, target: &TargetWindow, crop: Option<RelRect>, interval_ms: u64, sink: FrameSink)
         -> anyhow::Result<Box<dyn CaptureSession>>;
+    /// 告诉捕获层现在录的是哪个文档。PS 插件据此只取这张画，切到别的画布时不再发帧。
+    fn set_document(&self, _document: Option<&str>) {}
 }
 
 pub trait CaptureSession: Send {
