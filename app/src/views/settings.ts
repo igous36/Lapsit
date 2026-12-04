@@ -20,6 +20,8 @@ export class SettingsView implements View {
   private v: ConfigView | null = null;
   private ff: FfmpegInfo | null = null;
   private plugin: PluginStatus | null = null;
+  /** 上次安装插件失败的原因（安装脚本写的哪一步、为什么） */
+  private pluginError: string | null = null;
   private prefs: Prefs = { ffmpegPath: null, closeToTray: false, autoUpdate: true };
   private autostart = false;
   private usage = 0;
@@ -422,13 +424,18 @@ export class SettingsView implements View {
       install.disabled = true;
       try {
         await api.installPlugin();
+        this.pluginError = null;
         this.plugin = await api.pluginStatus();
         toast('插件已安装，重启 Photoshop 后在“增效工具 → Lapsit”里可以看到');
       } catch (e) {
-        toast(errText(e), undefined, 8000);
+        const msg = errText(e);
+        // 用户在 UAC 里点了“否”不算失败，不留提示
+        this.pluginError = msg.startsWith('已取消') ? null : msg;
+        toast(msg, undefined, 8000);
       }
       this.renderSection('plugin');
     });
+    const actions = el('div', { class: 'inline' }, [install]);
     const maxEdge = select(
       [
         { value: 2048, label: '2048 px' },
@@ -442,8 +449,30 @@ export class SettingsView implements View {
       },
       '插件读图长边上限',
     );
+    const rows = [
+      this.row('插件', actions, `${st}。需要 Photoshop 2023（24.2）或更新，安装时需要管理员权限，装好后重启 Photoshop。插件会在 PS 启动时拉起录制服务。`),
+    ];
+    if (this.pluginError) {
+      // 装不上时给手动安装的路：打开插件文件夹，用管理员 PowerShell 运行里面的 install-sideload.ps1
+      const links = el('div', { class: 'inline' });
+      for (const [what, label] of [
+        ['plugin', '插件文件夹'],
+        ['plugin-log', '安装日志'],
+      ] as const) {
+        const b = el('button', { type: 'button', class: 'link' }, [label]);
+        b.addEventListener('click', () => void api.openLocation(what).catch((e) => toast(errText(e))));
+        links.append(b);
+      }
+      rows.push(
+        this.row(
+          '安装失败',
+          links,
+          `${this.pluginError}\n也可以手动安装：用管理员身份打开 PowerShell，进入插件文件夹，运行 powershell -NoProfile -ExecutionPolicy Bypass -File .\\install-sideload.ps1 -Recorder ..\\lapsit-recorder.exe`,
+        ),
+      );
+    }
     return [
-      this.row('插件', install, `${st}。需要 Photoshop 2023（24.2）或更新，安装时需要管理员权限，装好后重启 Photoshop。插件会在 PS 启动时拉起录制服务。`),
+      ...rows,
       this.row(
         '使用插件读取画布',
         toggle(this.cfg.plugin.enabled, (x) => {
