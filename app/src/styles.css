@@ -17,10 +17,15 @@
   --color-stage: #e6e6e3;
   /* 录制中：和 Artikit Kit 光环的“进行中”同一个赭色 */
   --color-live: #d2a85e;
-  /* 标题旁圆环内圈的状态色（status-ring.ts）：未运行灰、待机石板灰、暂停橄榄绿；录制中用 --color-live */
-  --color-ring-off: rgba(22, 22, 22, 0.16);
-  --color-ring-idle: #4c5a68;
-  --color-ring-paused: #7a7f4e;
+  /* ── 主题色与状态色板（Artikit 系列共用的颜色文档出来后只改这一段）──
+     --color-brand：主操作的主题色（录制按钮），默认 Artikit 黄；--color-on-brand：它上面的图标色
+     --status-*：录制状态（标题旁圆环内圈）：未运行灰、待机 Peekit 蓝、录制中红（闪烁）、暂停橄榄绿 */
+  --color-brand: var(--color-accent);
+  --color-on-brand: #161616;
+  --status-off: rgba(22, 22, 22, 0.16);
+  --status-idle: #3d8bff;
+  --status-recording: #e5484d;
+  --status-paused: #7a7f4e;
   /* 有新版本的蓝点（和 Peekit 的 color-counter 一样） */
   --color-update: #3d8bff;
   --color-on-ink: #ffffff;
@@ -49,9 +54,10 @@
 :root[data-theme='dark'] {
   --color-bg: #1c1c1d;
   --color-surface: #2b2b2d;
-  --color-ring-off: rgba(255, 255, 255, 0.2);
-  --color-ring-idle: #8a9aab;
-  --color-ring-paused: #a3a86f;
+  --status-off: rgba(255, 255, 255, 0.2);
+  --status-idle: #3d8bff;
+  --status-recording: #ff5c5c;
+  --status-paused: #a3a86f;
   --color-text: #f2f2f0;
   --color-text-secondary: #a6a6a3;
   --color-text-on-bg: #c8c8c5;
@@ -748,30 +754,96 @@ h2 {
   flex-direction: column;
 }
 
-/* 状态区：当前录的作品，相当于 QQ 的头像区 */
+/* 状态区（2026-12-05）：两个圆角方块并排。左边录制按钮（主题黄），右边正在录的画布缩略图 */
 .hero {
   flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
   margin: 2px 12px 0;
-  padding: 14px;
+}
+
+.hero__rec,
+.hero__shot {
+  aspect-ratio: 1;
   border-radius: var(--radius-panel);
-  background: var(--color-surface);
   box-shadow: var(--shadow-panel);
 }
 
-.hero__top {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+/* 录制按钮：主体用主题色（--color-brand，默认 Artikit 黄），图标墨色；没有文字 */
+.hero__rec {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+  cursor: pointer;
+  transition: transform 160ms ease, filter 160ms ease;
+}
+
+.hero__rec:hover {
+  filter: brightness(1.04);
+}
+
+.hero__rec:active {
+  transform: scale(0.97);
+}
+
+.hero__rec:disabled {
+  cursor: progress;
+}
+
+.hero__rec:focus-visible {
+  outline: 2px solid var(--color-text);
+  outline-offset: 3px;
+}
+
+.hero__rec-icon {
+  width: 44%;
+  height: 44%;
+  overflow: visible;
+}
+
+/* 图标：左右两半各一条路径，点数一样，CSS 过渡 d 就能在三角和两竖之间变形；描边同色把尖角磨圆 */
+.hero__rec-icon path {
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  transition: d 360ms cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+.hero__rec[data-icon='play'] .rec-l {
+  d: path('M7 4 L13.5 7.7 L13.5 16.3 L7 20 Z');
+}
+
+.hero__rec[data-icon='play'] .rec-r {
+  d: path('M13.5 7.7 L20 12 L20 12 L13.5 16.3 Z');
+}
+
+.hero__rec[data-icon='pause'] .rec-l {
+  d: path('M6 5 L10 5 L10 19 L6 19 Z');
+}
+
+.hero__rec[data-icon='pause'] .rec-r {
+  d: path('M14 5 L18 5 L18 19 L14 19 Z');
+}
+
+/* 缩略图方块：图铺满，内侧一圈磨砂玻璃（边缘模糊、往中间渐清楚） */
+.hero__shot {
+  position: relative;
+  overflow: hidden;
+  background: var(--color-surface);
 }
 
 .hero__thumb {
-  flex: none;
-  width: 64px;
-  height: 64px;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-art);
-  overflow: hidden;
   display: grid;
   place-items: center;
   background: var(--color-stage);
@@ -789,94 +861,64 @@ h2 {
   cursor: default;
 }
 
-.hero__text {
-  flex: 1;
-  min-width: 0;
+.hero__thumb:focus-visible {
+  outline: 2px solid var(--color-text);
+  outline-offset: -4px;
 }
 
-.hero__name {
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.hero__frost {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 40%);
+  -webkit-backdrop-filter: blur(10px) saturate(1.2);
+  backdrop-filter: blur(10px) saturate(1.2);
+  /* 四条边各一道渐变，合起来是一圈：边上最模糊，往里 24% 处完全清楚 */
+  -webkit-mask: linear-gradient(to right, #000, transparent 24%, transparent 76%, #000), linear-gradient(to bottom, #000, transparent 24%, transparent 76%, #000);
+  mask: linear-gradient(to right, #000, transparent 24%, transparent 76%, #000), linear-gradient(to bottom, #000, transparent 24%, transparent 76%, #000);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
 }
 
-.hero__state {
+/* 录制中：缩略图上悬停出现三个小按钮（停止、改录其他窗口、删除最近的帧） */
+.hero__tools {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 10px;
   display: flex;
-  align-items: center;
+  justify-content: center;
   gap: 6px;
-  margin-top: 1px;
-  font-size: 13px;
+  opacity: 0;
+  translate: 0 4px;
+  pointer-events: none;
+  transition: opacity 160ms ease, translate 200ms ease;
 }
 
-.hero__dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
+.hero__shot:hover .hero__tools,
+.hero__tools:focus-within {
+  opacity: 1;
+  translate: 0 0;
+  pointer-events: auto;
+}
+
+.hero__tool {
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
-  background: var(--color-text-secondary);
+  background: rgba(22, 22, 22, 0.55);
+  color: #fff;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }
 
-.hero__state[data-kind='recording'] .hero__dot {
-  background: var(--color-live);
-  animation: breathe 2.4s ease-in-out infinite;
-}
-
-.hero__state[data-kind='paused'] .hero__dot {
-  background: transparent;
-  box-shadow: inset 0 0 0 2px var(--color-live);
-}
-
-.hero__state[data-kind='off'] .hero__dot {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--color-text-secondary);
-}
-
-.hero__state[hidden],
-.hero__meta:empty {
-  display: none;
-}
-
-.hero__time {
-  margin-left: 2px;
-  color: var(--color-text-secondary);
-  font-size: 12px;
-}
-
-.hero__meta {
-  margin-top: 1px;
-  font-size: 12px;
-  color: var(--color-text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.hero__actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.hero__actions .btn {
-  flex: 1;
-  height: 34px;
-  padding: 0 12px;
-  font-size: 13px;
-}
-
-.hero__actions .icon-btn {
-  width: 34px;
-  height: 34px;
-  background: var(--color-chip);
-  color: var(--color-text);
+.hero__tool:hover {
+  background: rgba(22, 22, 22, 0.75);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hero__state[data-kind='recording'] .hero__dot {
-    animation: none;
+  .hero__rec-icon path {
+    transition: none;
   }
 }
 
@@ -2115,7 +2157,7 @@ p.set-row__hint {
 
 /* ───────── 标题旁的发光圆环（status-ring.ts，从 Peekit 的计数圆环移植） ─────────
    外圈：正在录的画布的三个主题色，锥形渐变 + 磨砂模糊 + 泛光；录制中慢慢转，其余时候停着
-   内圈：完整的圆，按录制状态换颜色（颜色取自 Artikit 的状态色：待机石板灰、录制中赭色、暂停橄榄绿） */
+   内圈：完整的圆，按录制状态换颜色（--status-* 色板）；录制中红色闪烁 */
 
 @property --sr-c1 {
   syntax: '<color>';
@@ -2142,7 +2184,7 @@ p.set-row__hint {
 }
 
 .status-ring {
-  --sr-core: var(--color-ring-off);
+  --sr-core: var(--status-off);
   position: relative;
   flex-shrink: 0;
   width: 26px;
@@ -2151,15 +2193,26 @@ p.set-row__hint {
 }
 
 .status-ring[data-state='idle'] {
-  --sr-core: var(--color-ring-idle);
+  --sr-core: var(--status-idle);
 }
 
 .status-ring[data-state='recording'] {
-  --sr-core: var(--color-live);
+  --sr-core: var(--status-recording);
+}
+
+/* 录制中：内圈红色一明一暗地闪 */
+.status-ring[data-state='recording'] .sr-core {
+  animation: sr-blink 1.4s ease-in-out infinite;
+}
+
+@keyframes sr-blink {
+  50% {
+    opacity: 0.25;
+  }
 }
 
 .status-ring[data-state='paused'] {
-  --sr-core: var(--color-ring-paused);
+  --sr-core: var(--status-paused);
 }
 
 .sr-orbit {
@@ -2217,7 +2270,56 @@ p.set-row__hint {
 
 @media (prefers-reduced-motion: reduce) {
   .sr-flow,
-  .sr-bloom {
+  .sr-bloom,
+  .status-ring[data-state='recording'] .sr-core {
     animation: none;
+  }
+}
+
+.status-ring {
+  cursor: default;
+  outline: none;
+}
+
+.status-ring:focus-visible .sr-disc {
+  box-shadow: 0 0 0 2px var(--color-text);
+}
+
+/* 悬停提示：圆环正下方的小气泡（挂在 body 上，fixed 定位） */
+.ring-tip {
+  position: fixed;
+  z-index: 50;
+  max-width: 260px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-pill);
+  color: var(--color-text);
+  pointer-events: none;
+  animation: ring-tip-in 140ms ease;
+}
+
+.ring-tip[hidden] {
+  display: none;
+}
+
+.ring-tip__main {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ring-tip__sub {
+  margin-top: 2px;
+  font: 12px var(--font-mono);
+  color: var(--color-text-secondary);
+}
+
+@keyframes ring-tip-in {
+  from {
+    opacity: 0;
+    translate: 0 -3px;
   }
 }
