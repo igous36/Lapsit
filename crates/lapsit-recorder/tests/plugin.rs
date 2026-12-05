@@ -4,7 +4,7 @@ mod common;
 
 use common::{wait_for, Fake};
 use lapsit_core::activity::{PauseReason, Presence, RecState};
-use lapsit_core::protocol::{Request, Response};
+use lapsit_core::protocol::{DocRef, Request, Response};
 use lapsit_core::store::Store;
 use lapsit_recorder::config::Config;
 use lapsit_recorder::ipc::{self, Client};
@@ -76,8 +76,25 @@ fn send_frame_as(ws: &mut Ws, doc: &str, w: u32, h: u32, px: Vec<u8>) {
     ws.send(Message::binary(px)).unwrap();
 }
 
+/// 插件上报 PS 里打开的文档。
+fn send_docs(ws: &mut Ws, active: u64, docs: &[(u64, &str)]) {
+    let docs: Vec<Value> = docs.iter().map(|(id, t)| serde_json::json!({"id": id, "title": t})).collect();
+    ws.send(Message::text(serde_json::json!({"type": "documents", "active": active, "docs": docs}).to_string())).unwrap();
+}
+
+/// 插件发一帧，带文档 ID。
+fn send_doc_frame(ws: &mut Ws, id: u64, doc: &str, strokes: u32) {
+    let header = serde_json::json!({"type": "frame", "width": 96, "height": 64, "components": 3, "doc_id": id, "doc_title": doc});
+    ws.send(Message::text(header.to_string())).unwrap();
+    ws.send(Message::binary(canvas(96, 64, strokes))).unwrap();
+}
+
+fn doc(name: &str, id: u64) -> DocRef {
+    DocRef { name: name.into(), id: Some(id) }
+}
+
 #[test]
-fn plugin_follows_tab_switch_during_settle() {
+fn plugin_records_only_selected_documents() {
     let dir = tempfile::tempdir().unwrap();
     let (store, _) = Store::open(dir.path().join("store")).unwrap();
     let store = Arc::new(store);
@@ -85,11 +102,7 @@ fn plugin_follows_tab_switch_during_settle() {
     cfg.gate.min_interval_ms = 60;
 
     let world = Fake::default();
-    {
-        let mut w = world.0.lock().unwrap();
-        w.window = Some(TargetWindow { handle: 3, process: "Photoshop.exe".into(), title: "sea.psd @ 33.3% (Layer 1, RGB/8)".into() });
-        w.presence = Presence { input_idle_ms: 0, target_foreground: true, blocked_foreground: false };
-    }
+    world.0.lock().unwrap().presence = Presence { input_idle_ms: 0, target_foreground: true, blocked_foreground: false };
     let hub = PluginHub::default();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -98,38 +111,106 @@ fn plugin_follows_tab_switch_during_settle() {
     // 标题稳定时间给长一点，好在稳定的这一秒里往插件发帧
     let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 1000 };
     let (svc, handle) = Service::new(cfg, opts, store.clone(), world.clone(), capture);
-    let name = format!("lapsit-test-plugin-tab-{}.sock", std::process::id());
+    let name = format!("lapsit-test-plugin-scope-{}.sock", std::process::id());
     ipc::serve(&name, handle).unwrap();
     let svc_thread = std::thread::spawn(move || svc.run());
     let mut c = Client::connect(&name).unwrap();
 
+    // PS 选项卡模式：三张画在同一个窗口里；文件名带“ - ”的那张，标题里认出的作品名会短一截
+    const DRAFT: &str = "角色 - 草稿.psd";
     let mut ws = connect(port);
     expect_msg(&mut ws, "设置", |v| v["type"] == "config");
+    send_docs(&mut ws, 1, &[(1, "sea.psd"), (2, "moon.psd"), (3, DRAFT)]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while hub.documents().is_none() {
+        assert!(Instant::now() < deadline, "服务没收到文档列表");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let set_title = |t: &str| {
+        let mut w = world.0.lock().unwrap();
+        match w.window.as_mut() {
+            Some(win) => win.title = t.into(),
+            None => w.window = Some(TargetWindow { handle: 3, process: "Photoshop.exe".into(), title: t.into() }),
+        }
+    };
+    set_title("sea.psd @ 33.3% (Layer 1, RGB/8)");
+
+    // 1. 界面列出的是三张画（不是一个窗口），PS 里激活的那张标为当前
+    match c.request(&Request::Windows { process: None }).unwrap() {
+        Response::Windows { windows } => {
+            let docs: Vec<_> = windows.iter().map(|w| (w.doc_id, w.document.clone().unwrap(), w.foreground, w.handle)).collect();
+            assert_eq!(docs.len(), 3, "{docs:?}");
+            assert_eq!(docs[0], (Some(1), "sea.psd".into(), true, 3));
+            assert!(docs.contains(&(Some(3), DRAFT.into(), false, 3)), "{docs:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // 2. 自动开录（不限范围），用户再选定只录 sea
     let s = wait_for(&mut c, "自动开录", |s| s.state == RecState::Recording);
-    assert_eq!(s.source.as_deref(), Some("ps-plugin"));
     let sea = s.artwork.unwrap();
-    expect_msg(&mut ws, "开始取图", is_state(true));
-    send_frame(&mut ws, 96, 64, canvas(96, 64, 1));
+    assert!(s.scope.is_empty());
+    let r = c.request(&Request::Start { binding: None, window: None, documents: Some(vec![doc("sea.psd", 1)]) }).unwrap();
+    let Response::Status(s) = r else { panic!("{r:?}") };
+    assert_eq!((s.scope, s.artwork.unwrap().id), (vec![doc("sea.psd", 1)], sea.id.clone()));
+    let st = expect_msg(&mut ws, "开始取图", is_state(true));
+    assert_eq!((st["doc_title"].as_str(), st["doc_id"].as_u64()), (Some("sea.psd"), Some(1)));
+    send_doc_frame(&mut ws, 1, "sea.psd", 1);
     wait_for(&mut c, "sea 有帧", |s| s.frames >= 1);
 
-    // 在 PS 里切到另一个标签页：窗口标题立刻变了，但服务要等一会儿稳定才换作品。
-    // 这期间插件按新文档取图，画面先压着，稳定后进新作品，不能丢，也不能进旧作品。
-    world.0.lock().unwrap().window.as_mut().unwrap().title = "moon.psd @ 33.3% (Layer 1, RGB/8)".into();
-    let state = expect_msg(&mut ws, "插件收到新文档", |v| v["type"] == "state" && v["doc_title"] == "moon.psd");
-    assert_eq!(state["capturing"], true);
-    send_frame_as(&mut ws, "moon.psd", 96, 64, canvas(96, 64, 2));
+    // 3. 切到没选的 moon：马上暂停，插件不再取图；moon 的画面就算发来了也不收
+    send_docs(&mut ws, 2, &[(1, "sea.psd"), (2, "moon.psd"), (3, DRAFT)]);
+    set_title("moon.psd @ 50% (RGB/8)");
+    wait_for(&mut c, "范围外暂停", |s| s.state == RecState::Paused(PauseReason::OtherDocument));
+    expect_msg(&mut ws, "暂停取图", is_state(false));
+    send_doc_frame(&mut ws, 2, "moon.psd", 9);
     std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(wait_for(&mut c, "状态", |_| true).artwork.unwrap().id, sea.id, "标题还没稳定");
+    let s = wait_for(&mut c, "状态", |_| true);
+    assert_eq!((s.artwork.unwrap().id, s.frames), (sea.id.clone(), 1), "moon 不能进 sea");
 
-    let s = wait_for(&mut c, "换到 moon", |s| s.artwork.as_ref().is_some_and(|a| a.name == "moon.psd"));
-    assert!(s.frames >= 1, "稳定前压着的那帧没丢");
+    // 4. 用户把 moon 也选上：不打断会话，当前就是 moon，换到 moon 的作品接着录
+    let r = c.request(&Request::Start { binding: None, window: Some(3), documents: Some(vec![doc("sea.psd", 1), doc("moon.psd", 2)]) });
+    assert!(matches!(r.unwrap(), Response::Status(_)));
+    let s = wait_for(&mut c, "录 moon", |s| s.state == RecState::Recording && s.artwork.as_ref().is_some_and(|a| a.name == "moon.psd"));
+    assert_eq!(s.scope.len(), 2);
     let moon = s.artwork.unwrap();
-    assert_ne!(moon.id, sea.id);
+    let st = expect_msg(&mut ws, "按 moon 取图", |v| v["type"] == "state" && v["capturing"] == true && v["doc_id"] == 2);
+    assert_eq!(st["doc_title"], "moon.psd");
+    send_doc_frame(&mut ws, 2, "moon.psd", 2);
+    wait_for(&mut c, "moon 有帧", |s| s.frames >= 1);
+
+    // 5. 文件名带“ - ”的画：选上以后插件拿到的是完整文件名，能录到
+    send_docs(&mut ws, 3, &[(1, "sea.psd"), (2, "moon.psd"), (3, DRAFT)]);
+    set_title(&format!("{DRAFT} @ 25% (RGB/8) *"));
+    wait_for(&mut c, "草稿不在范围内", |s| s.state == RecState::Paused(PauseReason::OtherDocument));
+    let all = vec![doc("sea.psd", 1), doc("moon.psd", 2), doc(DRAFT, 3)];
+    assert!(matches!(c.request(&Request::Start { binding: None, window: None, documents: Some(all) }).unwrap(), Response::Status(_)));
+    let st = expect_msg(&mut ws, "按草稿取图", |v| v["type"] == "state" && v["capturing"] == true && v["doc_id"] == 3);
+    assert_eq!(st["doc_title"], DRAFT);
+    let s = wait_for(&mut c, "录草稿", |s| s.state == RecState::Recording && s.artwork.as_ref().is_some_and(|a| a.id != moon.id));
+    let draft = s.artwork.unwrap();
+    send_doc_frame(&mut ws, 3, DRAFT, 3);
+    wait_for(&mut c, "草稿有帧", |s| s.frames >= 1);
+
+    // 6. 切到 sea 又在标题稳定前切回草稿：插件跟过去取的 sea 的那帧压着，切回来要丢掉，不能进草稿
+    send_docs(&mut ws, 1, &[(1, "sea.psd"), (2, "moon.psd"), (3, DRAFT)]);
+    set_title("sea.psd @ 33.3% (Layer 1, RGB/8)");
+    expect_msg(&mut ws, "插件跟到 sea", |v| v["type"] == "state" && v["doc_id"] == 1);
+    let before = wait_for(&mut c, "状态", |_| true).frames;
+    send_doc_frame(&mut ws, 1, "sea.psd", 30);
+    std::thread::sleep(Duration::from_millis(200));
+    send_docs(&mut ws, 3, &[(1, "sea.psd"), (2, "moon.psd"), (3, DRAFT)]);
+    set_title(&format!("{DRAFT} @ 25% (RGB/8) *"));
+    expect_msg(&mut ws, "插件回到草稿", |v| v["type"] == "state" && v["doc_id"] == 3);
+    std::thread::sleep(Duration::from_millis(200));
+    let s = wait_for(&mut c, "状态", |_| true);
+    assert_eq!((s.artwork.unwrap().id, s.frames), (draft.id.clone(), before), "sea 的画面不能进草稿");
 
     assert_eq!(c.request(&Request::Shutdown).unwrap(), Response::Ok);
     svc_thread.join().unwrap();
-    assert_eq!(store.frames(&sea.id).unwrap().len(), 1, "moon 的画面不能进 sea");
-    assert!(!store.frames(&moon.id).unwrap().is_empty());
+    assert_eq!(store.frames(&sea.id).unwrap().len(), 1);
+    assert_eq!(store.frames(&moon.id).unwrap().len(), 1);
+    assert_eq!(store.frames(&draft.id).unwrap().len(), 1);
 }
 
 #[test]

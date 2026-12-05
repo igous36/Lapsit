@@ -22,6 +22,8 @@ pub struct World {
     pub presence: Presence,
     pub sink: Option<FrameSink>,
     pub captures_started: u32,
+    /// 接下来这么多次开始捕获会失败。
+    pub fail_starts: u32,
     /// 设成 true 模拟捕获线程自己停了。
     pub capture_died: bool,
 }
@@ -62,6 +64,10 @@ impl CaptureSession for FakeSession {
 impl CaptureBackend for Fake {
     fn start(&self, _t: &TargetWindow, _c: Option<RelRect>, _i: u64, sink: FrameSink) -> anyhow::Result<Box<dyn CaptureSession>> {
         let mut w = self.0.lock().unwrap();
+        if w.fail_starts > 0 {
+            w.fail_starts -= 1;
+            anyhow::bail!("开不了捕获");
+        }
         w.sink = Some(sink);
         w.captures_started += 1;
         w.capture_died = false;

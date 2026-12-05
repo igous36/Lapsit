@@ -262,6 +262,52 @@ test("暂停时不再报告“当前画布不属于所录窗口”", async () =>
   assert.strictEqual(l.status().capturing, false);
 });
 
+test("把打开的文档报给录制服务，有变化才再报", async () => {
+  const h = harness();
+  let list = { active: 7, docs: [{ id: 7, title: "sky.psd" }, { id: 9, title: "moon.psd" }] };
+  h.env.listDocs = () => list;
+  const l = createLapsit(h.env);
+  l.start();
+  const ws = h.sockets[0];
+  ws.open();
+  const docs = () => ws.json().filter((m) => m.type === "documents");
+  assert.deepStrictEqual(docs(), [{ type: "documents", ...list }], "连上就报一次");
+  await h.advance(3000);
+  assert.strictEqual(docs().length, 1, "没变化不重复报");
+  list = { active: 9, docs: list.docs };
+  await h.advance(1000);
+  assert.strictEqual(docs().length, 2);
+  assert.strictEqual(docs()[1].active, 9);
+});
+
+test("录制服务给了文档 ID 时按 ID 认：同名的另一张画不取", async () => {
+  const h = harness();
+  const l = createLapsit(h.env);
+  l.start();
+  const ws = h.sockets[0];
+  ws.open();
+  ws.msg({ type: "config", min_interval_ms: 0, max_edge: 3072 });
+  ws.msg({ type: "state", capturing: true, doc_title: "sky.psd", doc_id: 7 });
+  await h.advance(400);
+  assert.strictEqual(h.grabs.length, 1);
+
+  // 另一个文件夹里也叫 sky.psd 的画
+  h.doc.id = 8;
+  h.doc.historyId = 5;
+  l.onEdit();
+  await h.advance(1500);
+  assert.strictEqual(h.grabs.length, 1, "同名不同文档不取");
+  assert.strictEqual(l.status().otherDoc, true);
+
+  // 另存为改了名，但还是那张画（ID 不变）
+  h.doc.id = 7;
+  h.doc.title = "sky final.psd";
+  h.doc.historyId = 6;
+  await h.advance(1500);
+  assert.strictEqual(h.grabs.length, 2);
+  assert.strictEqual(l.status().otherDoc, false);
+});
+
 test("读画布时取整层缩略图，不让 PS 缩到任意尺寸", () => {
   assert.strictEqual(pyramidSize(2000, 1500, 3072), null);
   assert.strictEqual(pyramidSize(3072, 100, 3072), null);

@@ -120,6 +120,16 @@ fn make(name: &str, saved: bool) -> ArtworkGuess {
     ArtworkGuess { key: name.to_lowercase(), name: name.to_string(), saved }
 }
 
+/// PS 窗口标题里的文档名：` @ ` 前面那一段，和插件里的 `document.title` 一样。
+///
+/// [`guess_from_title`] 会把 ` - `、括号等当分隔符（别的软件的标题需要），
+/// 文件名本身带这些符号时（`角色 - 草稿.psd`、`[wip] cat.psd`）认出来的名字会短一截，和插件对不上。
+pub fn ps_document_name(title: &str) -> String {
+    let s = strip_dirty_marks(title);
+    let s = s.split_once(" @ ").map_or(s, |(name, _)| name);
+    strip_dirty_marks(s).to_string()
+}
+
 /// 两个名字是不是同一张画：忽略大小写、未保存的星号，PS 标题里 ` @ ` 后面是缩放和图层信息，不算名字。
 ///
 /// 窗口标题是 `sea.psd @ 33% (RGB/8)`，插件里 `document.title` 只有 `sea.psd`，两边都用它比较。
@@ -168,6 +178,15 @@ mod tests {
         let a = guess_from_title("Photoshop.exe", "Sky.psd @ 50% (RGB/8)").unwrap();
         let b = guess_from_title("Photoshop.exe", "sky.PSD @ 25% (Layer 3, RGB/8) *").unwrap();
         assert_eq!(a.key, b.key);
+    }
+
+    #[test]
+    fn ps_document_name_keeps_whole_file_name() {
+        assert_eq!(ps_document_name("角色 - 草稿.psd @ 50% (RGB/8) *"), "角色 - 草稿.psd");
+        assert_eq!(ps_document_name("[wip] cat.psd @ 25% (Layer 1, RGB/8#)"), "[wip] cat.psd");
+        assert_eq!(ps_document_name("*未标题-1 @ 100% (RGB/8#)"), "未标题-1");
+        assert_eq!(ps_document_name("sea.psd"), "sea.psd");
+        assert!(same_document(&ps_document_name("角色 - 草稿.psd @ 50% (RGB/8)"), "角色 - 草稿.psd"));
     }
 
     #[test]
