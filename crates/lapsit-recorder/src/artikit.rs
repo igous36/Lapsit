@@ -38,6 +38,7 @@ pub fn pause_label(r: PauseReason) -> &'static str {
         PauseReason::BlockedApp => "隐私暂停",
         PauseReason::Unfocused => "窗口不在前台",
         PauseReason::NoInput => "无输入",
+        PauseReason::OtherDocument => "画布不在录制范围",
     }
 }
 
@@ -124,6 +125,7 @@ mod tests {
             session_started_ms: Some(0),
             frames: 3,
             active_ms: 125 * 60_000,
+            scope: Vec::new(),
             store_dir: String::new(),
             version: String::new(),
         }

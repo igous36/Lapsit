@@ -1,6 +1,6 @@
 // 对话框（确认、输入、从列表里选）和底部提示条。
 
-import { button, el } from './dom';
+import { button, el, I, svgIcon } from './dom';
 
 function modal(title: string, body: (Node | string)[], actions: HTMLElement[], wide = false): { close: () => void; root: HTMLElement } {
   const card = el('div', { class: `dialog ${wide ? 'dialog--wide' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, [
@@ -89,6 +89,49 @@ export function pickDialog<T>(opts: {
     };
     cancel.addEventListener('click', () => done(null));
     ok.addEventListener('click', () => done(chosen));
+    m.root.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') done(null);
+    });
+  });
+}
+
+/** 多选列表对话框：返回选中的值（按列表顺序），取消返回 null。至少选一项才能确定 */
+export function pickManyDialog<T>(opts: {
+  title: string;
+  message: string;
+  items: { value: T; label: string; sub?: string }[];
+  selected: T[];
+  ok: string;
+}): Promise<T[] | null> {
+  return new Promise((resolve) => {
+    const chosen = new Set<T>(opts.selected);
+    const ok = button(opts.ok, 'primary');
+    const list = el('div', { class: 'pick-list', role: 'listbox', 'aria-multiselectable': 'true' });
+    const sync = () => {
+      ok.disabled = chosen.size === 0;
+    };
+    for (const it of opts.items) {
+      const row = el('button', { type: 'button', class: 'pick-row pick-row--check', role: 'option', 'aria-selected': String(chosen.has(it.value)) }, [
+        el('span', { class: 'pick-row__check', 'aria-hidden': 'true' }, [svgIcon(I.check, 14)]),
+        el('span', { class: 'pick-row__text' }, [el('span', { class: 'pick-row__label' }, [it.label]), it.sub ? el('span', { class: 'pick-row__sub' }, [it.sub]) : null]),
+      ]);
+      row.addEventListener('click', () => {
+        if (chosen.has(it.value)) chosen.delete(it.value);
+        else chosen.add(it.value);
+        row.setAttribute('aria-selected', String(chosen.has(it.value)));
+        sync();
+      });
+      list.append(row);
+    }
+    sync();
+    const cancel = button('取消', 'secondary');
+    const m = modal(opts.title, [el('p', {}, [opts.message]), list], [cancel, ok], true);
+    const done = (v: T[] | null) => {
+      m.close();
+      resolve(v);
+    };
+    cancel.addEventListener('click', () => done(null));
+    ok.addEventListener('click', () => done(opts.items.map((it) => it.value).filter((v) => chosen.has(v))));
     m.root.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') done(null);
     });
