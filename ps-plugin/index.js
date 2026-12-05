@@ -4,7 +4,7 @@ const { app, core, action, imaging } = require("photoshop");
 const uxp = require("uxp");
 const { createLapsit, pyramidSize } = require("./lapsit.js");
 
-const PLUGIN_VERSION = "0.1.1";
+const PLUGIN_VERSION = "0.1.2";
 const SERVICE_URL = "ws://127.0.0.1:47810";
 
 function activeDoc() {
@@ -22,6 +22,23 @@ function activeDoc() {
     historyId = null;
   }
   return { id: d.id, title: d.title, width: d.width, height: d.height, historyId };
+}
+
+// PS 里打开的所有文档和当前激活的那个
+function listDocs() {
+  let docs = [];
+  try {
+    docs = Array.from(app.documents || []).map((d) => ({ id: d.id, title: d.title }));
+  } catch (e) {
+    return null;
+  }
+  let active = null;
+  try {
+    active = app.activeDocument ? app.activeDocument.id : null;
+  } catch (e) {
+    active = null;
+  }
+  return { active, docs };
 }
 
 // 取整张画布的合成图（不含界面），长边不超过 maxEdge，转成 sRGB 8 位
@@ -94,7 +111,7 @@ function render(s) {
     : !s.capturing
       ? "待机（未录制或已暂停）"
       : s.otherDoc
-        ? "录制中 · 当前画布不属于所录窗口"
+        ? "录制中 · 当前画布不在录制范围内"
         : "录制中";
   set("state", stateText, s.capturing && !s.otherDoc ? "rec" : "muted");
   const button = document.getElementById("launch");
@@ -110,6 +127,7 @@ const lapsit = createLapsit({
   setTimeout: (f, ms) => setTimeout(f, ms),
   setInterval: (f, ms) => setInterval(f, ms),
   activeDoc,
+  listDocs,
   grabPixels,
   psVersion: (uxp.host && uxp.host.version) || "",
   pluginVersion: PLUGIN_VERSION,

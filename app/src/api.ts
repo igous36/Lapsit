@@ -6,7 +6,13 @@ import type { UpdateHandle } from './updater';
 
 // ───────────── 类型（和 Rust 端的结构对应） ─────────────
 
-export type PauseReason = 'manual' | 'blocked_app' | 'unfocused' | 'no_input';
+export type PauseReason = 'manual' | 'blocked_app' | 'unfocused' | 'no_input' | 'other_document';
+
+/** 一张画布：文档名，PS 插件连着时带文档 ID */
+export interface DocRef {
+  name: string;
+  id?: number | null;
+}
 export type RecState = { kind: 'idle' } | { kind: 'recording' } | { kind: 'paused'; reason: PauseReason };
 
 export interface Status {
@@ -18,6 +24,8 @@ export interface Status {
   session_started_ms?: number | null;
   frames: number;
   active_ms: number;
+  /** 录制范围：只录这些画布；空的表示不限（每张画各录进自己的作品） */
+  scope?: DocRef[];
   store_dir: string;
   version: string;
 }
@@ -29,7 +37,7 @@ export interface Snapshot {
 
 export type Request =
   | { cmd: 'status' }
-  | { cmd: 'start'; binding: string | null; window?: number | null }
+  | { cmd: 'start'; binding: string | null; window?: number | null; documents?: DocRef[] | null }
   | { cmd: 'windows'; process?: string | null }
   | { cmd: 'stop' }
   | { cmd: 'pause' }
@@ -45,6 +53,8 @@ export interface WindowInfo {
   /** 从标题认出的文档名；认不出（软件主页、面板等）是 null */
   document: string | null;
   foreground: boolean;
+  /** PS 插件给的文档 ID（插件连着时每个打开的文档一条） */
+  doc_id?: number | null;
 }
 
 export interface ArtworkSummary {
