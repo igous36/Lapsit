@@ -7,12 +7,34 @@
 use crate::platform::TargetWindow;
 use crate::sink::FrameSink;
 use lapsit_core::frame::RelRect;
+use lapsit_core::protocol::DocRef;
 
 pub trait CaptureBackend: Send {
     fn start(&self, target: &TargetWindow, crop: Option<RelRect>, interval_ms: u64, sink: FrameSink)
         -> anyhow::Result<Box<dyn CaptureSession>>;
     /// 告诉捕获层现在录的是哪个文档。PS 插件据此只取这张画，切到别的画布时不再发帧。
-    fn set_document(&self, _document: Option<&str>) {}
+    fn set_document(&self, _document: Option<&DocRef>) {}
+    /// 软件里现在打开的文档（PS 插件连着时由插件上报）；不知道时返回 `None`。
+    fn documents(&self) -> Option<OpenDocuments> {
+        None
+    }
+}
+
+/// PS 里打开的文档，插件上报的。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OpenDocuments {
+    /// 当前激活的文档 ID。
+    pub active: Option<u64>,
+    /// 每个文档的名字和 ID。
+    pub docs: Vec<DocRef>,
+}
+
+impl OpenDocuments {
+    /// 当前激活的文档。
+    pub fn active_doc(&self) -> Option<&DocRef> {
+        let id = self.active?;
+        self.docs.iter().find(|d| d.id == Some(id))
+    }
 }
 
 pub trait CaptureSession: Send {

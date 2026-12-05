@@ -5,10 +5,10 @@
 //   主体     左边竖向图标栏（作品 / 绘画软件 / 设置），右边是当前页：作品列表或绑定的绘画软件
 // 作品详情（回看、导出）和设置各开一个窗口（windows.ts）。
 
-import { api, emitAll, errText, fileSrc, listen, recorderWindows, type ArtworkSummary, type Snapshot, type WindowInfo } from './api';
+import { api, emitAll, errText, fileSrc, listen, recorderWindows, type ArtworkSummary, type DocRef, type Snapshot, type Status, type WindowInfo } from './api';
 import { el, I, iconButton, svgIcon } from './dom';
 import { appName, count, durationWords, relativeDay } from './format';
-import { confirmDialog, pickDialog, toast } from './overlay';
+import { confirmDialog, pickDialog, pickManyDialog, toast } from './overlay';
 import { current as recorderNow, isRecording, onFrameSaved, subscribe } from './recorder';
 import { startUpdate, updater } from './update';
 import { showsUpdateRow, updateRowLabel } from './update-labels';
@@ -23,6 +23,7 @@ const PAUSE_TEXT: Record<string, string> = {
   no_input: '无输入暂停',
   unfocused: '软件位于后台',
   blocked_app: '隐私暂停',
+  other_document: '画布不在录制范围',
 };
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -209,10 +210,16 @@ export class Strip {
     } else {
       const reason = paused ? PAUSE_TEXT[(s!.state as { reason: string }).reason] ?? '已暂停' : null;
       this.ring.setState(paused ? 'paused' : 'recording', reason ?? '录制中');
-      this.ring.setInfo([s!.artwork?.name ?? '未命名文档', `${count(s!.frames)} 帧${reason ? ` · ${reason}` : ''}`]);
+      // 悬停提示：文件名、已录帧数（暂停时加原因）；只录选中的几张画布时再列出录制范围
+      const scope = s!.scope ?? [];
+      this.ring.setInfo([
+        s!.artwork?.name ?? '未命名文档',
+        `${count(s!.frames)} 帧${reason ? ` · ${reason}` : ''}`,
+        ...(scope.length > 1 ? [`录制范围：${scope.map((d) => d.name).join('、')}`] : []),
+      ]);
       this.setRec(paused ? 'resume' : 'pause');
     }
-    this.heroTools.replaceChildren(...(active ? this.tools() : []));
+    this.heroTools.replaceChildren(...(active ? this.tools(s!) : []));
 
     // 开始、结束录制：列表里的“录制中”跟着变；录完一段刷新列表
     const key = `${snap.running}|${kind}|${s?.artwork?.id}`;
@@ -279,19 +286,19 @@ export class Strip {
     };
   }
 
-  /** 录制中，缩略图上悬停出现的小按钮：停止、改录其他窗口、删除最近的帧 */
-  private tools(): HTMLElement[] {
+  /** 录制中，缩略图上悬停出现的小按钮：停止、录制范围、删除最近的帧 */
+  private tools(s: Status): HTMLElement[] {
     const stop = iconButton(I.stop, '停止录制', 'hero__tool');
     stop.addEventListener('click', this.act(() => api.call({ cmd: 'stop' }), '录制已停止，当前文档不会立即重新开始录制'));
-    // 多开文档窗口时换录另一个窗口（当前会话结束，从新窗口重新开始）
-    const other = iconButton(I.restore, '改录其他窗口', 'hero__tool');
-    other.addEventListener('click', this.act(() => this.switchWindow()));
+    // 多开文档时选录哪几张画布：只录选中的，切到别的画布时暂停
+    const scope = iconButton(I.layers, '录制范围', 'hero__tool');
+    scope.addEventListener('click', this.act(() => this.chooseScope(s)));
     const undo = iconButton(I.undo, '删除最近录制的帧', 'hero__tool');
     undo.addEventListener('click', () => void this.dropRecent());
-    return [stop, other, undo];
+    return [stop, scope, undo];
   }
 
-  /** 开始录制：同一个软件开着多个文档窗口时，先让用户选录哪一个 */
+  /** 开始录制：开着多张画布时先让用户选录哪几张；只有一张就直接录（之后新开的画各录进自己的作品） */
   private async startPicked(): Promise<void> {
     let docs: WindowInfo[] = [];
     try {
@@ -303,32 +310,45 @@ export class Strip {
       await api.call({ cmd: 'start', binding: null, window: docs[0]?.handle ?? null });
       return;
     }
-    const handle = await this.pickWindow(docs, '开始录制');
-    if (handle != null) await api.call({ cmd: 'start', binding: null, window: handle });
+    const picked = await this.pickDocs(docs, docs.filter((d) => d.foreground), '开始录制');
+    if (!picked) return;
+    await api.call({ cmd: 'start', binding: null, window: picked[0].handle, documents: picked.map(docRef) });
   }
 
-  /** 换录另一个窗口：当前会话结束，从新窗口重新开始 */
-  private async switchWindow(): Promise<void> {
-    const docs = (await recorderWindows()).filter((w) => w.document);
-    if (docs.length < 2) {
-      toast('只有一个打开的文档窗口');
+  /** 录制中改录制范围：同一个软件里的画布，选中的才录，会话不中断 */
+  private async chooseScope(s: Status): Promise<void> {
+    const app = (s.app ?? '').toLowerCase();
+    const docs = (await recorderWindows()).filter((w) => w.document && w.process.toLowerCase() === app);
+    if (docs.length === 0) {
+      toast('未找到可选择的画布');
       return;
     }
-    const handle = await this.pickWindow(docs, '改录这个窗口');
-    if (handle != null) await api.call({ cmd: 'start', binding: null, window: handle });
+    const scope = s.scope ?? [];
+    // 没限定范围时默认全选，表示现在每张画都在录
+    const selected = scope.length ? docs.filter((d) => scope.some((x) => sameDoc(x, docRef(d)))) : docs;
+    const picked = await this.pickDocs(docs, selected, '确定');
+    if (!picked) return;
+    await api.call({ cmd: 'start', binding: null, window: null, documents: picked.map(docRef) });
   }
 
-  private pickWindow(docs: WindowInfo[], ok: string): Promise<number | null> {
-    return pickDialog<number>({
-      title: '选择要录制的窗口',
-      message: '同时开着多个文档窗口。录制只包含所选窗口里的画布，之后切换到别的画布不会混进来。',
+  /** 多选画布。只能同时录同一个软件里的画布，跨软件选了以第一张所在的软件为准 */
+  private async pickDocs(docs: WindowInfo[], selected: WindowInfo[], ok: string): Promise<WindowInfo[] | null> {
+    const picked = await pickManyDialog<WindowInfo>({
+      title: '选择要录制的画布',
+      message: '只录制选中的画布，切换到其他画布时自动暂停。每张画布分别保存为独立的作品。',
       items: docs.map((w) => ({
-        value: w.handle,
+        value: w,
         label: w.document ?? w.title,
-        sub: `${appName(w.process)}${w.foreground ? ' · 当前窗口' : ''}`,
+        sub: `${appName(w.process)}${w.foreground ? ' · 当前画布' : ''}`,
       })),
+      selected,
       ok,
     });
+    if (!picked?.length) return null;
+    const process = picked[0].process.toLowerCase();
+    const same = picked.filter((w) => w.process.toLowerCase() === process);
+    if (same.length < picked.length) toast(`只能同时录制同一软件中的画布，已仅保留 ${appName(picked[0].process)} 中的画布`);
+    return same;
   }
 
   private async dropRecent(): Promise<void> {
@@ -395,4 +415,14 @@ export class Strip {
 /** 详情窗口里改了作品（重命名、合并、删除）：通知主窗口刷新列表 */
 export function notifyLibraryChanged(): void {
   void emitAll('library-changed', {}).catch(() => {});
+}
+
+function docRef(w: WindowInfo): DocRef {
+  return w.doc_id != null ? { name: w.document ?? w.title, id: w.doc_id } : { name: w.document ?? w.title };
+}
+
+/** 是不是同一张画：两边都有文档 ID 时按 ID，否则按名字（忽略大小写） */
+function sameDoc(a: DocRef, b: DocRef): boolean {
+  if (a.id != null && b.id != null) return a.id === b.id;
+  return a.name.toLowerCase() === b.name.toLowerCase();
 }
