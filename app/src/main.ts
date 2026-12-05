@@ -45,6 +45,7 @@ async function main(): Promise<void> {
     const prefs = await api.prefs().catch(() => null);
     const strip = new Strip(prefs?.alwaysOnTop ?? false);
     app.append(strip.root);
+    strip.writeWordmark();
     initUpdates();
     // 装了 Photoshop 却没装插件（首次安装后第一次打开、或插件随更新有了新版本）：提示安装
     window.setTimeout(() => void offerPluginInstall(), 1200);
