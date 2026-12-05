@@ -1812,11 +1812,13 @@ p.set-row__hint {
   inset: 0;
   z-index: 100;
   display: grid;
+  /* 列宽不随对话框撑开：窄条主窗口里对话框收窄到窗口宽度以内 */
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   background: var(--color-scrim);
   opacity: 0;
   transition: opacity 0.15s;
-  padding: 24px;
+  padding: 16px;
 }
 
 .scrim.in {
@@ -1908,6 +1910,28 @@ p.set-row__hint {
   border-radius: 6px;
   background: var(--color-stage);
   flex: none;
+}
+
+.pick-row--check[aria-selected='true'] {
+  border-color: transparent;
+  background: var(--color-chip);
+}
+
+.pick-row__check {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border: 1.5px solid var(--color-input-border);
+  border-radius: 5px;
+  color: transparent;
+}
+
+.pick-row--check[aria-selected='true'] .pick-row__check {
+  border-color: var(--color-text);
+  background: var(--color-text);
+  color: var(--color-on-ink);
 }
 
 .pick-row__text {

@@ -5,7 +5,7 @@ mod common;
 use common::{draw, wait_for, Fake};
 use lapsit_core::activity::{PauseReason, Presence, RecState};
 use lapsit_core::frame::{Frame, PixelFormat};
-use lapsit_core::protocol::{Event, Request, Response};
+use lapsit_core::protocol::{DocRef, Event, Request, Response};
 use lapsit_core::store::Store;
 use lapsit_recorder::config::Config;
 use lapsit_recorder::ipc::{self, Client};
@@ -307,7 +307,7 @@ fn picks_foreground_window_and_switches() {
     }
 
     // 3. 用户选了另一个窗口：结束当前会话，改录那张画
-    match c.request(&Request::Start { binding: None, window: Some(31) }).unwrap() {
+    match c.request(&Request::Start { binding: None, window: Some(31), documents: None }).unwrap() {
         Response::Status(s) => assert_eq!(s.artwork.unwrap().name, "sky.psd"),
         other => panic!("{other:?}"),
     }
@@ -316,13 +316,13 @@ fn picks_foreground_window_and_switches() {
     let sky_session = s.session_id.clone();
 
     // 4. 再选一次同一个窗口：不打断
-    assert!(matches!(c.request(&Request::Start { binding: None, window: Some(31) }).unwrap(), Response::Status(_)));
+    assert!(matches!(c.request(&Request::Start { binding: None, window: Some(31), documents: None }).unwrap(), Response::Status(_)));
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(wait_for(&mut c, "状态", |_| true).session_id, sky_session);
 
     // 5. 选了已经关掉的窗口：报错，当前会话照常
     assert!(matches!(
-        c.request(&Request::Start { binding: None, window: Some(999) }).unwrap(),
+        c.request(&Request::Start { binding: None, window: Some(999), documents: None }).unwrap(),
         Response::Error { .. }
     ));
     assert_eq!(wait_for(&mut c, "状态", |_| true).session_id, sky_session);
@@ -347,6 +347,81 @@ fn picks_foreground_window_and_switches() {
     assert_eq!(store.sessions(&moon.id).unwrap().len(), 1);
     assert!(store.sessions(&sky.id).unwrap()[0].closed);
     assert!(store.sessions(&moon.id).unwrap()[0].closed);
+}
+
+#[test]
+fn floating_windows_follow_selection_and_restore_on_failed_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = Store::open(dir.path().join("store")).unwrap();
+    let store = Arc::new(store);
+    let mut cfg = Config::default();
+    cfg.gate.min_interval_ms = 60;
+    let ps = |handle: u64, title: &str| TargetWindow { handle, process: "Photoshop.exe".into(), title: title.into() };
+    let world = Fake::default();
+    {
+        let mut w = world.0.lock().unwrap();
+        // 浮动文档窗口：sky、moon、sun 各一个窗口，用户在画 moon
+        w.window = Some(ps(31, "sky.psd @ 50% (RGB/8)"));
+        w.others = vec![ps(32, "moon.psd @ 50% (RGB/8)"), ps(33, "sun.psd @ 50% (RGB/8)")];
+        w.foreground = Some(32);
+        w.presence = Presence { input_idle_ms: 0, target_foreground: true, blocked_foreground: false };
+    }
+    let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 200 };
+    let (svc, handle) = Service::new(cfg, opts, store.clone(), world.clone(), world.clone());
+    let name = format!("lapsit-test-floating-{}.sock", std::process::id());
+    ipc::serve(&name, handle).unwrap();
+    let svc_thread = std::thread::spawn(move || svc.run());
+    let mut c = Client::connect(&name).unwrap();
+
+    let s = wait_for(&mut c, "自动开录 moon", |s| s.state == RecState::Recording);
+    assert_eq!(s.artwork.unwrap().name, "moon.psd");
+    assert!(s.scope.is_empty(), "自动开录不限范围");
+
+    // 1. 选上 moon 和 sky：录制范围变了，会话不断
+    let session = s.session_id.clone();
+    let docs = vec![DocRef::named("moon.psd"), DocRef::named("sky.psd")];
+    assert!(matches!(c.request(&Request::Start { binding: None, window: None, documents: Some(docs) }).unwrap(), Response::Status(_)));
+    let s = wait_for(&mut c, "范围改了", |s| s.scope.len() == 2);
+    assert_eq!(s.session_id, session);
+
+    // 2. 用户点到 sky 的窗口：改录那个窗口，换到 sky 的作品
+    {
+        let mut w = world.0.lock().unwrap();
+        w.foreground = Some(31);
+        w.presence.target_foreground = false;
+    }
+    wait_for(&mut c, "改录 sky", |s| s.artwork.as_ref().is_some_and(|a| a.name == "sky.psd"));
+    world.0.lock().unwrap().presence.target_foreground = true;
+    wait_for(&mut c, "录 sky", |s| s.state == RecState::Recording);
+
+    // 3. 点到没选的 sun：不改录，sun 不会出现
+    {
+        let mut w = world.0.lock().unwrap();
+        w.foreground = Some(33);
+        w.presence.target_foreground = false;
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(wait_for(&mut c, "状态", |_| true).artwork.unwrap().name, "sky.psd");
+    {
+        let mut w = world.0.lock().unwrap();
+        w.foreground = Some(31);
+        w.presence.target_foreground = true;
+    }
+
+    // 4. 换录 sun 的窗口但开不起来：报错，恢复录 sky
+    world.0.lock().unwrap().fail_starts = 1;
+    assert!(matches!(
+        c.request(&Request::Start { binding: None, window: Some(33), documents: None }).unwrap(),
+        Response::Error { .. }
+    ));
+    let s = wait_for(&mut c, "恢复录 sky", |s| s.state == RecState::Recording);
+    assert_eq!(s.artwork.unwrap().name, "sky.psd");
+    assert_eq!(s.scope.len(), 2, "录制范围也恢复");
+
+    assert_eq!(c.request(&Request::Shutdown).unwrap(), Response::Ok);
+    svc_thread.join().unwrap();
+    let names: Vec<String> = store.artworks().unwrap().into_iter().map(|a| a.name).collect();
+    assert!(!names.iter().any(|n| n == "sun.psd"), "{names:?}");
 }
 
 #[test]

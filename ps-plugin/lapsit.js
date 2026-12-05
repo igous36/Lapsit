@@ -49,6 +49,7 @@ function pyramidSize(width, height, maxEdge) {
  * @param {(status:object) => void} [env.onStatus]
  * @param {() => Promise<string>} [env.launchRecorder]  启动录制服务；成功返回 ""，否则返回原因
  * @param {(path:string) => any} [env.rememberRecorderPath]  记下录制服务 exe 的位置，下次用它启动
+ * @param {() => ({active:number|null, docs:{id:number,title:string}[]})} [env.listDocs]  PS 里打开的文档，报给录制服务供用户选录哪几张
  */
 function createLapsit(env) {
   let ws = null;
@@ -64,8 +65,12 @@ function createLapsit(env) {
   // 连不上时自动拉起录制服务：拉起后在连上之前不再拉；启动失败或用户拒绝后不再自动拉，等面板上手动点
   let launchPending = false;
   let launchBlocked = false;
-  // 录制服务正在录的文档（`state` 消息里的 doc_title）：只取这张画，切到别的画布时不发帧
+  // 录制服务正在录的文档（`state` 消息里的 doc_title / doc_id）：只取这张画，切到别的画布时不发帧。
+  // 有 ID 时按 ID 认（同名文件、另存为都不会认错），老版本录制服务只给名字
   let expectedDoc = null;
+  let expectedId = null;
+  // 上一次报给录制服务的文档列表，变了才再报
+  let docsKey = null;
   const status = { connected: false, capturing: false, sent: 0, lastMs: 0, error: "", launching: false, otherDoc: false };
 
   function report() {
@@ -126,6 +131,8 @@ function createLapsit(env) {
       launchBlocked = false;
       status.error = "";
       sendJson({ type: "hello", ps_version: env.psVersion, plugin_version: env.pluginVersion });
+      docsKey = null;
+      reportDocs();
       report();
     };
     sock.onmessage = (ev) => {
@@ -146,6 +153,7 @@ function createLapsit(env) {
         const was = capturing;
         capturing = !!m.capturing;
         expectedDoc = m.doc_title || null;
+        expectedId = typeof m.doc_id === "number" ? m.doc_id : null;
         if (!capturing) status.otherDoc = false;
         // 刚开始录、刚恢复，或者服务换了要录的文档（用户选了另一个窗口）：先取一张，不用等下一笔
         if (capturing && (!was || matchesActiveDoc())) {
@@ -176,13 +184,35 @@ function createLapsit(env) {
     return doc ? `${doc.id}:${doc.historyId}` : null;
   }
 
+  /** 是不是录制服务要的那张画。 */
+  function isExpected(doc) {
+    if (expectedId !== null && doc.id !== undefined && doc.id !== null) return doc.id === expectedId;
+    return sameDoc(expectedDoc, doc.title);
+  }
+
   function matchesActiveDoc() {
     try {
       const doc = env.activeDoc();
-      return !!doc && sameDoc(expectedDoc, doc.title);
+      return !!doc && isExpected(doc);
     } catch (e) {
       return false;
     }
+  }
+
+  // 打开的文档有变化（开、关、切换、另存为改名）就报给录制服务，界面上据此让用户选录哪几张
+  function reportDocs() {
+    if (!env.listDocs || !ws || ws.readyState !== OPEN) return;
+    let list;
+    try {
+      list = env.listDocs();
+    } catch (e) {
+      return;
+    }
+    if (!list) return;
+    const key = JSON.stringify(list);
+    if (key === docsKey) return;
+    docsKey = key;
+    sendJson({ type: "documents", active: list.active, docs: list.docs });
   }
 
   function markDirty() {
@@ -215,7 +245,7 @@ function createLapsit(env) {
     lastKey = keyOf(doc);
     // 多开文档窗口时 `activeDocument` 会跟着用户切画布：不是正在录的那张就不发，
     // 否则别的画布的帧会混进同一张作品里
-    if (!sameDoc(expectedDoc, doc.title)) {
+    if (!isExpected(doc)) {
       status.otherDoc = true;
       report();
       return;
@@ -249,6 +279,7 @@ function createLapsit(env) {
 
   // 兜底：有的操作不发历史通知，每秒看一眼当前文档和历史记录变没变
   function poll() {
+    reportDocs();
     if (!capturing) return;
     let doc = null;
     try {
