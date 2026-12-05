@@ -20,7 +20,7 @@ pub fn quick_request(args: &[String]) -> Option<Request> {
         "--pause" => Some(Request::Pause),
         "--resume" => Some(Request::Resume),
         "--stop" => Some(Request::Stop),
-        "--start" => Some(Request::Start { binding: None, window: None }),
+        "--start" => Some(Request::Start { binding: None, window: None, documents: None }),
         _ => None,
     })
 }

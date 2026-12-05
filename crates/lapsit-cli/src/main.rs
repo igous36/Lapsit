@@ -4,7 +4,7 @@ use anyhow::{bail, Context};
 use clap::{Parser, Subcommand};
 use lapsit_core::ffmpeg::{self, Encoder};
 use lapsit_core::plan::{plan, Aspect, ExportOptions, Fill};
-use lapsit_core::protocol::{Event, Request, Response, Status, SOCKET_NAME};
+use lapsit_core::protocol::{DocRef, Event, Request, Response, Status, SOCKET_NAME};
 use lapsit_core::store::Store;
 use lapsit_recorder::config::{default_data_dir, Config};
 use lapsit_recorder::ipc::Client;
@@ -31,6 +31,9 @@ enum Cmd {
         /// 录哪个窗口（`lapsit windows` 里看句柄）；同一个软件开着多个文档窗口时用
         #[arg(long)]
         window: Option<u64>,
+        /// 录制范围：只录这几张画布（文档名，可以给多次）；不给就只录开始时窗口里的那张
+        #[arg(long = "doc")]
+        docs: Vec<String>,
     },
     /// 列出已绑定软件现在开着的窗口
     Windows,
@@ -148,7 +151,10 @@ fn run(cli: Cli) -> anyhow::Result<()> {
     let data_dir = cli.data_dir.unwrap_or_else(default_data_dir);
     match cli.cmd {
         Cmd::Status => call(Request::Status),
-        Cmd::Start { binding, window } => call(Request::Start { binding, window }),
+        Cmd::Start { binding, window, docs } => {
+            let documents = (!docs.is_empty()).then(|| docs.into_iter().map(DocRef::named).collect());
+            call(Request::Start { binding, window, documents })
+        }
         Cmd::Windows => call(Request::Windows { process: None }),
         Cmd::Stop => call(Request::Stop),
         Cmd::Pause => call(Request::Pause),

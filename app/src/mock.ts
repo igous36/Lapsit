@@ -3,7 +3,7 @@
 // ?update 有新版本（?update=fail 下载失败），?plugin=fail 插件安装失败。
 // 画面是用 canvas 现画的：每张作品一条“越画越完整”的插画。
 
-import type { ArtworkDetail, ArtworkSummary, Config, ExportRequest, FrameRow, Request, SessionRow, Snapshot, Status } from './api';
+import type { ArtworkDetail, ArtworkSummary, Config, DocRef, ExportRequest, FrameRow, Request, SessionRow, Snapshot, Status } from './api';
 import type { UpdateHandle } from './updater';
 
 const q = new URLSearchParams(location.search);
@@ -168,6 +168,9 @@ function detail(id: string): ArtworkDetail {
 
 // ───────────── 录制状态 ─────────────
 
+// 录制范围（主窗口“录制范围”里选的画布）；?scope 预先选好两张
+let mockScope: DocRef[] = q.has('scope') ? [{ name: 'sky.psd', id: 1 }, { name: '角色 - 草稿.psd', id: 3 }] : [];
+
 function status(): Snapshot {
   if (stateParam === 'off') return { running: false, status: null };
   const a = arts[0];
@@ -188,7 +191,10 @@ function status(): Snapshot {
     running: true,
     status: {
       ...base,
-      state: stateParam === 'paused' ? { kind: 'paused', reason: 'no_input' } : { kind: 'recording' },
+      state:
+        stateParam === 'paused'
+          ? { kind: 'paused', reason: q.get('reason') === 'other' ? 'other_document' : 'no_input' }
+          : { kind: 'recording' },
       app: a.app,
       artwork: { id: a.id, name: a.name },
       session_id: `s${a.sessions - 1}`,
@@ -196,6 +202,7 @@ function status(): Snapshot {
       session_started_ms: now - 47 * 60_000,
       frames: 214,
       active_ms: 38 * 60_000 + 12_000,
+      scope: mockScope,
     },
   };
 }
@@ -306,12 +313,15 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
       if (req.cmd === 'windows') {
         return r({
           type: 'windows',
+          // PS 插件连着：每个打开的文档一条，选项卡模式下同在一个窗口里
           windows: [
-            { handle: 1, process: 'Photoshop.exe', title: 'sky.psd @ 50% (RGB/8)', document: 'sky.psd', foreground: true },
-            { handle: 2, process: 'Photoshop.exe', title: 'moon.psd @ 33% (RGB/8) *', document: 'moon.psd', foreground: false },
+            { handle: 1, process: 'Photoshop.exe', title: 'sky.psd', document: 'sky.psd', foreground: true, doc_id: 1 },
+            { handle: 1, process: 'Photoshop.exe', title: 'moon.psd', document: 'moon.psd', foreground: false, doc_id: 2 },
+            { handle: 1, process: 'Photoshop.exe', title: '角色 - 草稿.psd', document: '角色 - 草稿.psd', foreground: false, doc_id: 3 },
           ],
         });
       }
+      if (req.cmd === 'start' && req.documents) mockScope = req.documents;
       return r({ type: 'status', ...status().status });
     }
     case 'prefs_get':

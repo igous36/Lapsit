@@ -32,6 +32,8 @@ pub enum PauseReason {
     Unfocused,
     /// 一段时间没有输入。
     NoInput,
+    /// 当前画布不在录制范围内（多开文档时只录选中的那几张）。
+    OtherDocument,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,13 +69,14 @@ pub struct Activity {
     cfg: ActivityConfig,
     state: RecState,
     manual_pause: bool,
+    other_document: bool,
     closed: Vec<Interval>,
     open_since: Option<u64>,
 }
 
 impl Activity {
     pub fn new(cfg: ActivityConfig) -> Self {
-        Self { cfg, state: RecState::Idle, manual_pause: false, closed: Vec::new(), open_since: None }
+        Self { cfg, state: RecState::Idle, manual_pause: false, other_document: false, closed: Vec::new(), open_since: None }
     }
 
     pub fn state(&self) -> RecState {
@@ -89,6 +92,7 @@ impl Activity {
     pub fn start(&mut self, now_ms: u64) {
         self.closed.clear();
         self.manual_pause = false;
+        self.other_document = false;
         self.state = RecState::Recording;
         self.open_since = Some(now_ms);
     }
@@ -108,6 +112,7 @@ impl Activity {
         self.close_open(now_ms);
         self.state = RecState::Idle;
         self.manual_pause = false;
+        self.other_document = false;
         std::mem::take(&mut self.closed)
     }
 
@@ -117,6 +122,20 @@ impl Activity {
         }
         self.manual_pause = paused;
         self.transition(self.desired(None), now_ms, now_ms)
+    }
+
+    /// 当前画布在不在录制范围内。不在时暂停，回来后下次心跳再按实际情况判断。
+    pub fn set_other_document(&mut self, other: bool, now_ms: u64) -> Option<RecState> {
+        if self.state == RecState::Idle || self.other_document == other {
+            return None;
+        }
+        self.other_document = other;
+        self.transition(self.desired(None), now_ms, now_ms)
+    }
+
+    /// 当前画布不在录制范围内。
+    pub fn other_document(&self) -> bool {
+        self.other_document
     }
 
     /// 心跳。状态变了就返回新状态。
@@ -137,6 +156,9 @@ impl Activity {
     fn desired(&self, p: Option<Presence>) -> RecState {
         if self.manual_pause {
             return RecState::Paused(PauseReason::Manual);
+        }
+        if self.other_document {
+            return RecState::Paused(PauseReason::OtherDocument);
         }
         let Some(p) = p else {
             // 只有手动暂停的变化：解除后先回到录制，下次心跳再按实际情况判断
@@ -286,5 +308,23 @@ mod tests {
         assert_eq!(a.update(1000, active()), None);
         assert_eq!(a.set_manual_pause(true, 1000), None);
         assert_eq!(a.active_ms(5000), 0);
+    }
+
+    #[test]
+    fn other_document_pauses_until_back() {
+        let mut a = Activity::new(ActivityConfig::default());
+        a.start(0);
+        assert_eq!(a.set_other_document(true, 1000), Some(RecState::Paused(PauseReason::OtherDocument)));
+        // 心跳照常来，也还是暂停
+        assert_eq!(a.update(1500, active()), None);
+        assert_eq!(a.set_other_document(true, 1600), None);
+        assert_eq!(a.set_other_document(false, 2000), Some(RecState::Recording));
+        assert_eq!(a.active_ms(3000), 2000);
+        // 手动暂停优先
+        a.set_manual_pause(true, 3000);
+        a.set_other_document(true, 3100);
+        assert_eq!(a.state(), RecState::Paused(PauseReason::Manual));
+        a.set_manual_pause(false, 3200);
+        assert_eq!(a.state(), RecState::Paused(PauseReason::OtherDocument));
     }
 }
