@@ -143,10 +143,18 @@ h2 {
 }
 
 .wordmark {
-  font-weight: 600;
-  font-size: 16px;
-  letter-spacing: -0.01em;
+  display: flex;
+  align-items: center;
   color: var(--color-text);
+}
+
+/* 手写字标（wordmark.ts）：SVG 单线，颜色跟着 .wordmark 的文字色（currentColor）。
+   和 Peekit 一样往上提 3px 对齐基线；p 的降部伸出 SVG 框外，标题栏不能裁掉它 */
+.wordmark__mark {
+  display: block;
+  flex-shrink: 0;
+  overflow: visible;
+  transform: translateY(-3px);
 }
 
 @keyframes breathe {

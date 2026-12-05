@@ -14,6 +14,7 @@ import { startUpdate, updater } from './update';
 import { showsUpdateRow, updateRowLabel } from './update-labels';
 import { percentOf } from './updater';
 import { AppsPanel } from './views/apps-panel';
+import { LAPSIT, markSvg, writeMark } from './wordmark';
 import { openArtwork, openSettings, winbar } from './windows';
 
 const PAUSE_TEXT: Record<string, string> = {
@@ -56,13 +57,15 @@ export class Strip {
   private searchRow: HTMLElement;
   private updateBtn: HTMLButtonElement;
   private lastKey = '';
+  private mark = markSvg(LAPSIT, undefined, 'wordmark__mark');
 
   constructor(pinned: boolean) {
     // 标题栏：有新版本时出现“更新”小胶囊（点了下载安装，下载时底部有进度线）
     const updateLabel = el('span', { class: 'update-btn__label' });
     this.updateBtn = el('button', { type: 'button', class: 'update-btn', hidden: true }, [el('span', { class: 'update-btn__dot', 'aria-hidden': 'true' }), updateLabel]);
     this.updateBtn.addEventListener('click', () => void startUpdate());
-    const bar = winbar(el('span', { class: 'wordmark' }, ['Lapsit']), {
+    // 手写字标（wordmark.ts）：打开主窗口时按笔顺写出来，开始录制时再写一遍
+    const bar = winbar(el('span', { class: 'wordmark' }, [this.mark]), {
       pin: { on: pinned, set: (on) => void api.setAlwaysOnTop(on).catch((e) => toast(errText(e))) },
       extra: [this.updateBtn],
     });
@@ -146,6 +149,11 @@ export class Strip {
     if (p === 'apps') void this.apps.load();
   }
 
+  /** 打开主窗口时：字标按笔顺写出来 */
+  writeWordmark(): void {
+    writeMark(this.mark, LAPSIT);
+  }
+
   // ───────────── 状态区 ─────────────
 
   private onSnapshot(snap: Snapshot): void {
@@ -180,6 +188,8 @@ export class Strip {
     const key = `${snap.running}|${kind}|${s?.artwork?.id}`;
     if (key !== this.lastKey) {
       const wasActive = this.lastKey.split('|')[1] === 'recording' || this.lastKey.split('|')[1] === 'paused';
+      // 开始录一张作品（不算暂停后继续）：字标重写一遍，像延时摄影里的一笔一笔
+      if (this.lastKey && !wasActive && kind === 'recording') writeMark(this.mark, LAPSIT, 0);
       this.lastKey = key;
       if (wasActive && !active) void this.reload();
       else this.renderWorks();
