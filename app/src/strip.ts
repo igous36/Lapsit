@@ -14,6 +14,7 @@ import { startUpdate, updater } from './update';
 import { showsUpdateRow, updateRowLabel } from './update-labels';
 import { percentOf } from './updater';
 import { AppsPanel } from './views/apps-panel';
+import { StatusRing } from './status-ring';
 import { LAPSIT, markSvg, writeMark } from './wordmark';
 import { openArtwork, openSettings, winbar } from './windows';
 
@@ -58,6 +59,8 @@ export class Strip {
   private updateBtn: HTMLButtonElement;
   private lastKey = '';
   private mark = markSvg(LAPSIT, undefined, 'wordmark__mark');
+  /** 字标旁的发光圆环：外圈是正在录的画布的颜色，内圈按录制状态变色（status-ring.ts） */
+  private ring = new StatusRing();
 
   constructor(pinned: boolean) {
     // 标题栏：有新版本时出现“更新”小胶囊（点了下载安装，下载时底部有进度线）
@@ -65,10 +68,19 @@ export class Strip {
     this.updateBtn = el('button', { type: 'button', class: 'update-btn', hidden: true }, [el('span', { class: 'update-btn__dot', 'aria-hidden': 'true' }), updateLabel]);
     this.updateBtn.addEventListener('click', () => void startUpdate());
     // 手写字标（wordmark.ts）：打开主窗口时按笔顺写出来，开始录制时再写一遍
-    const bar = winbar(el('span', { class: 'wordmark' }, [this.mark]), {
-      pin: { on: pinned, set: (on) => void api.setAlwaysOnTop(on).catch((e) => toast(errText(e))) },
+    // 标题栏和 Peekit 一样高（字标中线在 y = 32），两个窗口并排时字标对齐
+    this.ring.setPinned(pinned);
+    const bar = winbar(el('span', { class: 'wordmark' }, [this.mark, this.ring.root]), {
+      pin: {
+        on: pinned,
+        set: (on) => {
+          this.ring.setPinned(on);
+          void api.setAlwaysOnTop(on).catch((e) => toast(errText(e)));
+        },
+      },
       extra: [this.updateBtn],
     });
+    bar.classList.add('winbar--brand');
     updater.subscribe((s) => {
       const has = showsUpdateRow(s);
       this.updateBtn.hidden = !has;
@@ -169,17 +181,21 @@ export class Strip {
     if (!active) this.setThumb(this.list[0]?.cover ?? null, this.list[0]?.id ?? null);
 
     if (!snap.running) {
+      // 未运行时只留标题和“启动录制服务”按钮（状态在标题旁的圆环上）
       this.heroName.textContent = '未在录制';
-      this.setState('off', '录制服务未运行', '');
-      this.heroMeta.textContent = '已安装 Photoshop 插件时随 Photoshop 启动';
+      this.setState('off', '', '');
+      this.heroMeta.textContent = '';
+      this.ring.setState('off', '录制服务未运行');
     } else if (!active) {
       this.heroName.textContent = '未在录制';
       this.setState('idle', '待机', '');
+      this.ring.setState('idle', '待机');
       this.heroMeta.textContent = '在已绑定的软件中打开文档后自动开始录制';
     } else {
       const paused = s!.state.kind === 'paused' ? PAUSE_TEXT[(s!.state as { reason: string }).reason] ?? '已暂停' : null;
       this.heroName.textContent = s!.artwork?.name ?? '录制中';
       this.setState(paused ? 'paused' : 'recording', paused ?? '录制中', duration(liveActiveMs(s)));
+      this.ring.setState(paused ? 'paused' : 'recording', paused ?? '录制中');
       this.heroMeta.textContent = [appName(s!.app), sourceName(s!.source), `${count(s!.frames)} 帧`].filter(Boolean).join(' · ');
     }
     this.heroActions.replaceChildren(...this.actions(snap));
@@ -198,6 +214,8 @@ export class Strip {
 
   private setState(kind: string, label: string, time: string): void {
     this.heroState.dataset.kind = kind;
+    this.heroState.hidden = !label;
+    if (!label) return void this.heroState.replaceChildren();
     this.heroState.replaceChildren(
       el('span', { class: 'hero__dot', 'aria-hidden': 'true' }),
       el('span', {}, [label]),
@@ -231,6 +249,8 @@ export class Strip {
     this.thumbArtwork = artwork;
     this.heroThumb.disabled = !artwork;
     this.heroThumb.replaceChildren(path ? el('img', { src: fileSrc(path), alt: '' }) : svgIcon(I.layers, 24));
+    // 圆环外圈跟着这张图取色（录制中是实时画布，没在录是最近一件作品）
+    this.ring.setSource(path);
   }
 
   private act(fn: () => Promise<unknown>, done?: string): () => void {
