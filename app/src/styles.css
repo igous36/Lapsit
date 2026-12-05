@@ -17,6 +17,10 @@
   --color-stage: #e6e6e3;
   /* 录制中：和 Artikit Kit 光环的“进行中”同一个赭色 */
   --color-live: #d2a85e;
+  /* 标题旁圆环内圈的状态色（status-ring.ts）：未运行灰、待机石板灰、暂停橄榄绿；录制中用 --color-live */
+  --color-ring-off: rgba(22, 22, 22, 0.16);
+  --color-ring-idle: #4c5a68;
+  --color-ring-paused: #7a7f4e;
   /* 有新版本的蓝点（和 Peekit 的 color-counter 一样） */
   --color-update: #3d8bff;
   --color-on-ink: #ffffff;
@@ -45,6 +49,9 @@
 :root[data-theme='dark'] {
   --color-bg: #1c1c1d;
   --color-surface: #2b2b2d;
+  --color-ring-off: rgba(255, 255, 255, 0.2);
+  --color-ring-idle: #8a9aab;
+  --color-ring-paused: #a3a86f;
   --color-text: #f2f2f0;
   --color-text-secondary: #a6a6a3;
   --color-text-on-bg: #c8c8c5;
@@ -146,6 +153,17 @@ h2 {
   display: flex;
   align-items: center;
   color: var(--color-text);
+}
+
+/* 主窗口的标题栏和 Peekit 一样高：Peekit 的字标和窗口按钮中线都在 y = 32，这里 10 + 44 / 2 = 32 */
+.winbar--brand {
+  height: 64px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.winbar--brand .wordmark {
+  gap: 10px;
 }
 
 /* 手写字标（wordmark.ts）：SVG 单线，颜色跟着 .wordmark 的文字色（currentColor）。
@@ -814,6 +832,11 @@ h2 {
 .hero__state[data-kind='off'] .hero__dot {
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--color-text-secondary);
+}
+
+.hero__state[hidden],
+.hero__meta:empty {
+  display: none;
 }
 
 .hero__time {
@@ -2088,4 +2111,113 @@ p.set-row__hint {
 
 ::view-transition {
   pointer-events: none;
+}
+
+/* ───────── 标题旁的发光圆环（status-ring.ts，从 Peekit 的计数圆环移植） ─────────
+   外圈：正在录的画布的三个主题色，锥形渐变 + 磨砂模糊 + 泛光；录制中慢慢转，其余时候停着
+   内圈：完整的圆，按录制状态换颜色（颜色取自 Artikit 的状态色：待机石板灰、录制中赭色、暂停橄榄绿） */
+
+@property --sr-c1 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #a5a5a0;
+}
+
+@property --sr-c2 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #c4c4bf;
+}
+
+@property --sr-c3 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #85857f;
+}
+
+@property --sr-glow {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0.4;
+}
+
+.status-ring {
+  --sr-core: var(--color-ring-off);
+  position: relative;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  transition: --sr-c1 600ms ease, --sr-c2 600ms ease, --sr-c3 600ms ease, --sr-glow 600ms ease;
+}
+
+.status-ring[data-state='idle'] {
+  --sr-core: var(--color-ring-idle);
+}
+
+.status-ring[data-state='recording'] {
+  --sr-core: var(--color-live);
+}
+
+.status-ring[data-state='paused'] {
+  --sr-core: var(--color-ring-paused);
+}
+
+.sr-orbit {
+  position: absolute;
+  inset: 0;
+}
+
+.sr-flow,
+.sr-bloom {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, var(--sr-c1), var(--sr-c2), var(--sr-c3), var(--sr-c1));
+  animation: sr-spin 9s linear infinite;
+  animation-play-state: paused;
+}
+
+.status-ring[data-state='recording'] :is(.sr-flow, .sr-bloom) {
+  animation-play-state: running;
+}
+
+.sr-flow {
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 3.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 3.5px));
+  filter: blur(1.1px) saturate(1.2);
+}
+
+.sr-bloom {
+  inset: -2px;
+  filter: blur(6px) saturate(1.3);
+  opacity: var(--sr-glow);
+}
+
+@keyframes sr-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.sr-disc {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--color-surface);
+}
+
+/* 内圈：一直是完整的一圈，颜色换的时候慢慢过渡 */
+.sr-core {
+  position: absolute;
+  inset: 2.6px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2.4px var(--sr-core);
+  transition: box-shadow 400ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sr-flow,
+  .sr-bloom {
+    animation: none;
+  }
 }
