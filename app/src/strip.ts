@@ -387,8 +387,8 @@ export class Strip {
       this.rows.append(
         el('div', { class: 'empty' }, [
           svgIcon(this.list.length ? I.search : I.layers, 26),
-          el('p', { class: 'empty__title' }, [this.list.length ? '没有匹配的作品' : '暂无作品']),
-          el('p', { class: 'empty__text' }, [this.list.length ? '请尝试其他关键词。' : '在已绑定的绘画软件中绘制后，录制的作品将显示在此处。']),
+          el('p', { class: 'empty__title' }, [this.list.length ? '没有匹配的作品' : '空空如也']),
+          el('p', { class: 'empty__text' }, [this.list.length ? '请尝试其他关键词。' : '还没有录制的作品。']),
         ]),
       );
     }
