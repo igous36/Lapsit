@@ -6,14 +6,15 @@
 // 作品详情（回看、导出）和设置各开一个窗口（windows.ts）。
 
 import { api, emitAll, errText, fileSrc, listen, recorderWindows, type ArtworkSummary, type DocRef, type Snapshot, type Status, type WindowInfo } from './api';
-import { button, el, I, iconButton, svgIcon } from './dom';
-import { appName, count, duration, durationWords, relativeDay, sourceName } from './format';
+import { el, I, iconButton, svgIcon } from './dom';
+import { appName, count, durationWords, relativeDay } from './format';
 import { confirmDialog, pickDialog, pickManyDialog, toast } from './overlay';
-import { current as recorderNow, isRecording, liveActiveMs, onFrameSaved, subscribe } from './recorder';
+import { current as recorderNow, isRecording, onFrameSaved, subscribe } from './recorder';
 import { startUpdate, updater } from './update';
 import { showsUpdateRow, updateRowLabel } from './update-labels';
 import { percentOf } from './updater';
 import { AppsPanel } from './views/apps-panel';
+import { StatusRing } from './status-ring';
 import { LAPSIT, markSvg, writeMark } from './wordmark';
 import { openArtwork, openSettings, winbar } from './windows';
 
@@ -25,18 +26,34 @@ const PAUSE_TEXT: Record<string, string> = {
   other_document: '画布不在录制范围',
 };
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** 录制按钮的图标：左右两半各一条路径，播放时拼成三角，暂停时是两竖；形状写在 CSS（.hero__rec[data-icon]） */
+function recIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'hero__rec-icon');
+  for (const side of ['l', 'r']) {
+    const p = document.createElementNS(SVG_NS, 'path');
+    p.setAttribute('class', `rec-${side}`);
+    svg.append(p);
+  }
+  return svg;
+}
+
 type Page = 'works' | 'apps';
 type Sort = 'recent' | 'active' | 'name';
 
 export class Strip {
   readonly root = el('div', { class: 'strip' });
 
-  // 状态区
+  // 状态区（2026-12-05 改成两个方块）：左边是录制按钮（开始 / 暂停 / 继续，只有图标，图标之间变形过渡），
+  // 右边是正在录的画布缩略图（内侧一圈磨砂玻璃）；文件名、帧数放到标题旁圆环的悬停提示里
+  private recBtn = el('button', { type: 'button', class: 'hero__rec' });
+  private recMode: 'launch' | 'start' | 'pause' | 'resume' = 'launch';
   private heroThumb = el('button', { type: 'button', class: 'hero__thumb', 'aria-label': '打开当前作品' });
-  private heroName = el('div', { class: 'hero__name' });
-  private heroState = el('div', { class: 'hero__state' });
-  private heroMeta = el('div', { class: 'hero__meta' });
-  private heroActions = el('div', { class: 'hero__actions' });
+  private heroTools = el('div', { class: 'hero__tools' });
   private heroArtwork: string | null = null;
   private thumbArtwork: string | null = null;
 
@@ -59,6 +76,8 @@ export class Strip {
   private updateBtn: HTMLButtonElement;
   private lastKey = '';
   private mark = markSvg(LAPSIT, undefined, 'wordmark__mark');
+  /** 字标旁的发光圆环：外圈是正在录的画布的颜色，内圈按录制状态变色（status-ring.ts） */
+  private ring = new StatusRing();
 
   constructor(pinned: boolean) {
     // 标题栏：有新版本时出现“更新”小胶囊（点了下载安装，下载时底部有进度线）
@@ -66,10 +85,19 @@ export class Strip {
     this.updateBtn = el('button', { type: 'button', class: 'update-btn', hidden: true }, [el('span', { class: 'update-btn__dot', 'aria-hidden': 'true' }), updateLabel]);
     this.updateBtn.addEventListener('click', () => void startUpdate());
     // 手写字标（wordmark.ts）：打开主窗口时按笔顺写出来，开始录制时再写一遍
-    const bar = winbar(el('span', { class: 'wordmark' }, [this.mark]), {
-      pin: { on: pinned, set: (on) => void api.setAlwaysOnTop(on).catch((e) => toast(errText(e))) },
+    // 标题栏和 Peekit 一样高（字标中线在 y = 32），两个窗口并排时字标对齐
+    this.ring.setPinned(pinned);
+    const bar = winbar(el('span', { class: 'wordmark' }, [this.mark, this.ring.root]), {
+      pin: {
+        on: pinned,
+        set: (on) => {
+          this.ring.setPinned(on);
+          void api.setAlwaysOnTop(on).catch((e) => toast(errText(e)));
+        },
+      },
       extra: [this.updateBtn],
     });
+    bar.classList.add('winbar--brand');
     updater.subscribe((s) => {
       const has = showsUpdateRow(s);
       this.updateBtn.hidden = !has;
@@ -87,9 +115,11 @@ export class Strip {
 
     // 状态区
     this.heroThumb.addEventListener('click', () => this.heroArtwork && openArtwork(this.heroArtwork));
+    this.recBtn.append(recIcon());
+    this.recBtn.addEventListener('click', () => this.onRec());
     const hero = el('section', { class: 'hero' }, [
-      el('div', { class: 'hero__top' }, [this.heroThumb, el('div', { class: 'hero__text' }, [this.heroName, this.heroState, this.heroMeta])]),
-      this.heroActions,
+      this.recBtn,
+      el('div', { class: 'hero__shot' }, [this.heroThumb, el('span', { class: 'hero__frost', 'aria-hidden': 'true' }), this.heroTools]),
     ]);
 
     // 搜索
@@ -120,7 +150,6 @@ export class Strip {
     onFrameSaved((thumb, artworkId) => {
       if (artworkId === this.heroArtwork) this.setThumb(thumb, artworkId);
     });
-    window.setInterval(() => this.tick(), 1000);
     void listen('library-changed', () => void this.reload());
     window.addEventListener('focus', () => void this.reload());
     document.addEventListener('keydown', (e) => {
@@ -169,25 +198,28 @@ export class Strip {
     if (active && s?.artwork && this.thumbArtwork !== s.artwork.id) void this.loadLiveThumb(s.artwork.id);
     if (!active) this.setThumb(this.list[0]?.cover ?? null, this.list[0]?.id ?? null);
 
+    const paused = s?.state.kind === 'paused';
     if (!snap.running) {
-      this.heroName.textContent = '未在录制';
-      this.setState('off', '录制服务未运行', '');
-      this.heroMeta.textContent = '已安装 Photoshop 插件时随 Photoshop 启动';
+      this.ring.setState('off', '录制服务未运行');
+      this.ring.setInfo(['录制服务未运行']);
+      this.setRec('launch');
     } else if (!active) {
-      this.heroName.textContent = '未在录制';
-      this.setState('idle', '待机', '');
-      this.heroMeta.textContent = '在已绑定的软件中打开文档后自动开始录制';
+      this.ring.setState('idle', '待机');
+      this.ring.setInfo(['待机']);
+      this.setRec('start');
     } else {
-      const paused = s!.state.kind === 'paused' ? PAUSE_TEXT[(s!.state as { reason: string }).reason] ?? '已暂停' : null;
-      this.heroName.textContent = s!.artwork?.name ?? '录制中';
-      this.setState(paused ? 'paused' : 'recording', paused ?? '录制中', duration(liveActiveMs(s)));
+      const reason = paused ? PAUSE_TEXT[(s!.state as { reason: string }).reason] ?? '已暂停' : null;
+      this.ring.setState(paused ? 'paused' : 'recording', reason ?? '录制中');
+      // 悬停提示：文件名、已录帧数（暂停时加原因）；只录选中的几张画布时再列出录制范围
       const scope = s!.scope ?? [];
-      this.heroMeta.textContent = [appName(s!.app), sourceName(s!.source), `${count(s!.frames)} 帧`, scope.length ? `${scope.length} 张画布` : '']
-        .filter(Boolean)
-        .join(' · ');
-      this.heroMeta.title = scope.length ? `录制范围：${scope.map((d) => d.name).join('、')}` : '';
+      this.ring.setInfo([
+        s!.artwork?.name ?? '未命名文档',
+        `${count(s!.frames)} 帧${reason ? ` · ${reason}` : ''}`,
+        ...(scope.length > 1 ? [`录制范围：${scope.map((d) => d.name).join('、')}`] : []),
+      ]);
+      this.setRec(paused ? 'resume' : 'pause');
     }
-    this.heroActions.replaceChildren(...this.actions(snap));
+    this.heroTools.replaceChildren(...(active ? this.tools(s!) : []));
 
     // 开始、结束录制：列表里的“录制中”跟着变；录完一段刷新列表
     const key = `${snap.running}|${kind}|${s?.artwork?.id}`;
@@ -201,21 +233,27 @@ export class Strip {
     }
   }
 
-  private setState(kind: string, label: string, time: string): void {
-    this.heroState.dataset.kind = kind;
-    this.heroState.replaceChildren(
-      el('span', { class: 'hero__dot', 'aria-hidden': 'true' }),
-      el('span', {}, [label]),
-      time ? el('span', { class: 'hero__time mono' }, [time]) : '',
-    );
+  /** 录制按钮：图标在播放三角和暂停两竖之间变形（CSS 过渡 path 的 d），没有文字 */
+  private setRec(mode: 'launch' | 'start' | 'pause' | 'resume'): void {
+    this.recMode = mode;
+    const label = { launch: '启动录制服务', start: '开始录制', pause: '暂停', resume: '继续' }[mode];
+    this.recBtn.dataset.icon = mode === 'pause' ? 'pause' : 'play';
+    this.recBtn.dataset.mode = mode;
+    this.recBtn.setAttribute('aria-label', label);
+    this.recBtn.title = label;
   }
 
-  private tick(): void {
-    const s = recorderNow().status;
-    if (s?.state.kind === 'recording') {
-      const t = this.heroState.querySelector('.hero__time');
-      if (t) t.textContent = duration(liveActiveMs(s));
-    }
+  private onRec(): void {
+    const run = {
+      launch: () => api.launch(),
+      start: () => this.startPicked(),
+      pause: () => api.call({ cmd: 'pause' }),
+      resume: () => api.call({ cmd: 'resume' }),
+    }[this.recMode];
+    this.recBtn.disabled = true;
+    run()
+      .catch((e) => toast(errText(e)))
+      .finally(() => (this.recBtn.disabled = false));
   }
 
   private async loadLiveThumb(id: string): Promise<void> {
@@ -236,6 +274,8 @@ export class Strip {
     this.thumbArtwork = artwork;
     this.heroThumb.disabled = !artwork;
     this.heroThumb.replaceChildren(path ? el('img', { src: fileSrc(path), alt: '' }) : svgIcon(I.layers, 24));
+    // 圆环外圈跟着这张图取色（录制中是实时画布，没在录是最近一件作品）
+    this.ring.setSource(path);
   }
 
   private act(fn: () => Promise<unknown>, done?: string): () => void {
@@ -246,29 +286,16 @@ export class Strip {
     };
   }
 
-  private actions(snap: Snapshot): HTMLElement[] {
-    const s = snap.status;
-    if (!snap.running) {
-      const b = button('启动录制服务', 'primary', I.power);
-      b.addEventListener('click', this.act(() => api.launch()));
-      return [b];
-    }
-    if (!s || s.state.kind === 'idle') {
-      const b = button('开始录制', 'secondary', I.record);
-      b.addEventListener('click', this.act(() => this.startPicked()));
-      return [b];
-    }
-    const paused = s.state.kind === 'paused';
-    const toggleBtn = button(paused ? '继续' : '暂停', 'primary', paused ? I.play : I.pause);
-    toggleBtn.addEventListener('click', this.act(() => api.call({ cmd: paused ? 'resume' : 'pause' })));
-    const stop = button('停止', 'secondary', I.stop);
+  /** 录制中，缩略图上悬停出现的小按钮：停止、录制范围、删除最近的帧 */
+  private tools(s: Status): HTMLElement[] {
+    const stop = iconButton(I.stop, '停止录制', 'hero__tool');
     stop.addEventListener('click', this.act(() => api.call({ cmd: 'stop' }), '录制已停止，当前文档不会立即重新开始录制'));
     // 多开文档时选录哪几张画布：只录选中的，切到别的画布时暂停
-    const scope = iconButton(I.layers, '录制范围', 'icon-btn--plain');
+    const scope = iconButton(I.layers, '录制范围', 'hero__tool');
     scope.addEventListener('click', this.act(() => this.chooseScope(s)));
-    const undo = iconButton(I.undo, '删除最近录制的帧', 'icon-btn--plain');
+    const undo = iconButton(I.undo, '删除最近录制的帧', 'hero__tool');
     undo.addEventListener('click', () => void this.dropRecent());
-    return [toggleBtn, stop, scope, undo];
+    return [stop, scope, undo];
   }
 
   /** 开始录制：开着多张画布时先让用户选录哪几张；只有一张就直接录（之后新开的画各录进自己的作品） */
@@ -360,8 +387,8 @@ export class Strip {
       this.rows.append(
         el('div', { class: 'empty' }, [
           svgIcon(this.list.length ? I.search : I.layers, 26),
-          el('p', { class: 'empty__title' }, [this.list.length ? '没有匹配的作品' : '暂无作品']),
-          el('p', { class: 'empty__text' }, [this.list.length ? '请尝试其他关键词。' : '在已绑定的绘画软件中绘制后，录制的作品将显示在此处。']),
+          el('p', { class: 'empty__title' }, [this.list.length ? '没有匹配的作品' : '空空如也']),
+          el('p', { class: 'empty__text' }, [this.list.length ? '请尝试其他关键词。' : '还没有录制的作品。']),
         ]),
       );
     }

@@ -5,7 +5,7 @@
 // 内存紧张时（开着 Photoshop）先设 CARGO_BUILD_JOBS=1。
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const release = process.argv.includes('--release');
@@ -16,7 +16,10 @@ const args = ['build', '-p', 'lapsit-recorder', '--bin', 'lapsit-recorder'];
 if (release) args.push('--release');
 execFileSync('cargo', args, { cwd: repo, stdio: 'inherit' });
 const ext = host.includes('windows') ? '.exe' : '';
-const from = join(repo, 'target', release ? 'release' : 'debug', `lapsit-recorder${ext}`);
+// 设了 CARGO_TARGET_DIR（比如 C 盘紧张时放到 D 盘）时，cargo 把录制服务编到那里，要从那里复制，
+// 否则复制的是仓库 target 里留下的旧版本
+const targetDir = process.env.CARGO_TARGET_DIR ? resolve(repo, process.env.CARGO_TARGET_DIR) : join(repo, 'target');
+const from = join(targetDir, release ? 'release' : 'debug', `lapsit-recorder${ext}`);
 const toDir = join(here, '..', 'src-tauri', 'binaries');
 mkdirSync(toDir, { recursive: true });
 const to = join(toDir, `lapsit-recorder-${host}${ext}`);
