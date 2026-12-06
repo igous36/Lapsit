@@ -45,7 +45,7 @@ fn has_art_extension(token: &str) -> bool {
 }
 
 /// 像不像文件名：有主名，扩展名是 1–5 个字母数字（PS 还能存 gif、pdf 等列表外的格式）。
-fn looks_like_file(name: &str) -> bool {
+pub fn looks_like_file(name: &str) -> bool {
     match name.rsplit_once('.') {
         Some((stem, ext)) => {
             !stem.trim().is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric())
@@ -90,6 +90,10 @@ pub fn guess_from_title(process: &str, title: &str) -> Option<ArtworkGuess> {
     if title.is_empty() {
         return None;
     }
+    // Krita 的画布都在主窗口里，标题是“名字 - Krita”。别的窗口（新建图像、导出这类对话框）不是画布
+    if process.to_ascii_lowercase().starts_with("krita") && !is_krita_main_title(title) {
+        return None;
+    }
 
     // 1. 标题里有像文件名的片段（文件名本身可能带空格，所以从扩展名往前找到分隔符）
     let separators = ['[', ']', '(', ')', '<', '>', '|', '"', '\t'];
@@ -117,10 +121,32 @@ pub fn guess_from_title(process: &str, title: &str) -> Option<ArtworkGuess> {
         }
     };
     let candidate = strip_dirty_marks(candidate);
+    // Krita 在名字后面带着图像占用的内存，比如 “[未保存] (3.5 MiB)”，画着画着会变，不算名字
+    let candidate = if proc.starts_with("krita") { strip_dirty_marks(strip_size_suffix(candidate)) } else { candidate };
     if candidate.is_empty() || is_app_name(candidate) {
         return None;
     }
     Some(make(candidate, looks_like_file(candidate)))
+}
+
+/// Krita 主窗口的标题：以 “ - Krita” 结尾（大小写不限）。
+fn is_krita_main_title(title: &str) -> bool {
+    title.rsplit_once(" - ").is_some_and(|(_, app)| app.trim().eq_ignore_ascii_case("krita"))
+}
+
+/// 去掉结尾的 “(3.5 MiB)” 这类大小。
+fn strip_size_suffix(s: &str) -> &str {
+    let t = s.trim_end();
+    if let Some(inner) = t.strip_suffix(')') {
+        if let Some((head, size)) = inner.rsplit_once('(') {
+            let size = size.trim();
+            let is_size = size.ends_with('B') && size.chars().next().is_some_and(|c| c.is_ascii_digit());
+            if is_size {
+                return head.trim_end();
+            }
+        }
+    }
+    t
 }
 
 fn make(name: &str, saved: bool) -> ArtworkGuess {
@@ -191,6 +217,25 @@ mod tests {
         let a = guess_from_title("Photoshop.exe", "Sky.psd @ 50% (RGB/8)").unwrap();
         let b = guess_from_title("Photoshop.exe", "sky.PSD @ 25% (Layer 3, RGB/8) *").unwrap();
         assert_eq!(a.key, b.key);
+    }
+
+    #[test]
+    fn krita_titles_with_memory_size() {
+        assert_eq!(key("krita.exe", "cat.kra (3.5 MiB) * - Krita").as_deref(), Some("cat.kra"));
+        assert_eq!(key("krita.exe", "cat.kra (12.1 MiB)  - Krita").as_deref(), Some("cat.kra"));
+        // 没保存的画：名字跟着界面语言，大小变了还是同一个名字
+        let a = guess_from_title("krita.exe", " [未保存]  (1.2 MiB) * - Krita").unwrap();
+        let b = guess_from_title("krita.exe", " [未保存]  (8.0 MiB) - Krita").unwrap();
+        assert_eq!(a.key, b.key);
+        assert_eq!(a.name, "[未保存]");
+        assert!(!a.saved);
+        assert_eq!(key("krita.exe", " [Not Saved]  (640 KiB) * - Krita").as_deref(), Some("[Not Saved]"));
+        // Krita 5.3 的写法
+        assert_eq!(key("krita.exe", "[未保存图像] (66.6 MiB) * - Krita").as_deref(), Some("[未保存图像]"));
+        // 新建图像、导出等对话框不是画布
+        assert_eq!(key("krita.exe", "新建图像"), None);
+        assert_eq!(key("krita.exe", "Create New Document"), None);
+        assert_eq!(key("krita.exe", "导出 cat.png"), None);
     }
 
     #[test]

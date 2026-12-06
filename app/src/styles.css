@@ -1403,14 +1403,19 @@ h2 {
   flex: 1;
   min-height: 0;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   background: var(--color-stage);
   padding: 24px;
+  /* 画面按舞台大小和画布比例定尺寸：缩略图和原图显示成同样大 */
+  container-type: size;
 }
 
 .viewer__img {
-  max-width: 100%;
-  max-height: 100%;
+  --ar: 1;
+  width: min(100cqw, 100cqh * var(--ar));
+  height: auto;
+  aspect-ratio: var(--ar);
   object-fit: contain;
   border-radius: 4px;
   box-shadow: var(--shadow-thumb);
@@ -1719,45 +1724,108 @@ h2 {
 /* ───────────── 设置页 ───────────── */
 
 .settings-wrap {
-  max-width: 820px;
-  margin: 0 auto;
+  max-width: 860px;
 }
 
-
-.settings {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
+/* 设置窗口：整页一个底色，没有卡片；大标题 + 一句说明 + 文字标签页 + 表格式的设置项 */
+.win--settings,
+.win--settings .win__body {
+  background: var(--color-surface);
 }
 
-.section {
-  padding: 22px 24px 10px;
+.view--settings {
+  padding: 10px 32px 32px;
 }
 
-.section__head h2 {
-  font-size: 16px;
+/* 标题栏的手写字标和下面的内容左边对齐 */
+.win--settings .winbar {
+  height: 52px;
+  padding-left: 32px;
 }
 
-.section__desc {
-  margin: 2px 0 0;
+.settings__head h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.settings__head p {
+  margin: 4px 0 0;
   font-size: 13px;
+  line-height: 1.5;
   color: var(--color-text-secondary);
 }
 
-.section__body {
-  margin-top: 10px;
+.tabs {
+  display: flex;
+  gap: 24px;
+  margin-top: 14px;
+  border-bottom: 1px solid var(--color-divider);
 }
 
-.set-row {
+.tab {
+  position: relative;
+  padding: 8px 0 9px;
+  border: 0;
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tab:hover,
+.tab[aria-selected='true'] {
+  color: var(--color-text);
+}
+
+/* 当前页：下面一条 2px 主题色下划线 */
+.tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--color-brand);
+}
+
+.settings__panel {
   display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.set-list__head {
+  padding: 14px 0 8px;
+  border-bottom: 1px solid var(--color-divider);
+}
+
+.set-list__head h2 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.set-list__body {
+  padding-top: 2px;
+}
+
+/* 一行：左边名称 + 灰色说明，右边一列控件，各行左对齐 */
+.set-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 24px;
-  padding: 14px 0;
-  border-top: 1px solid var(--color-divider);
+  gap: 32px;
+  min-height: 44px;
+  padding: 7px 0;
 }
 
 .set-row__text {
-  flex: 1;
   min-width: 0;
 }
 
@@ -1767,8 +1835,9 @@ h2 {
 }
 
 .set-row__hint {
-  margin-top: 2px;
-  font-size: 13px;
+  margin-top: 1px;
+  font-size: 12.5px;
+  line-height: 1.5;
   color: var(--color-text-secondary);
   white-space: pre-line;
   overflow-wrap: anywhere;
@@ -1776,11 +1845,80 @@ h2 {
 }
 
 p.set-row__hint {
-  margin: 4px 0 14px;
+  margin: 2px 0 8px;
 }
 
 .set-row__control {
-  flex: none;
+  min-width: 0;
+  max-width: 360px;
+  justify-self: end;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* 控件都贴右边：下拉框、分段选择统一宽度，开关、按钮右对齐 */
+.set-row__control .inline {
+  justify-content: flex-end;
+}
+
+/* 控件列里的文字链接（打开、恢复默认、日志）也做成同样高度的次要按钮 */
+.set-row__control .link {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--color-input-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.set-row__control .link:hover {
+  background: var(--color-chip);
+}
+
+.view--settings .btn {
+  height: 32px;
+  padding: 0 14px;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.view--settings .select {
+  width: 168px;
+  height: 32px;
+  font-size: 13px;
+}
+
+.view--settings .seg {
+  width: 168px;
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+
+.view--settings .seg button {
+  flex: 1;
+  height: 26px;
+  padding: 0 6px;
+  font-size: 13px;
+}
+
+.view--settings .chips {
+  padding-bottom: 8px;
+}
+
+.value-chip {
+  display: inline-block;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--color-chip);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
 }
 
 .binding {
@@ -2020,12 +2158,14 @@ p.set-row__hint {
   display: flex;
   align-items: center;
   gap: 16px;
-  max-width: min(640px, calc(100% - 48px));
-  padding: 10px 12px 10px 18px;
-  border-radius: var(--radius-pill);
+  width: max-content;
+  max-width: min(480px, calc(100% - 32px));
+  padding: 10px 12px 10px 16px;
+  border-radius: 12px;
   background: var(--color-text);
   color: var(--color-on-ink);
   font-size: 13px;
+  line-height: 1.55;
   box-shadow: var(--shadow-pill);
   transform: translate(-50%, 12px);
   opacity: 0;
@@ -2037,7 +2177,13 @@ p.set-row__hint {
   transform: translate(-50%, 0);
 }
 
+.toast > span {
+  min-width: 0;
+  padding-right: 4px;
+}
+
 .toast__action {
+  flex-shrink: 0;
   border: 0;
   background: none;
   color: var(--color-accent);

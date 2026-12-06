@@ -48,8 +48,8 @@ fn real_plugin_code_against_real_service() {
     let hub = PluginHub::default();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    hub.serve_on(listener, Wire { min_interval_ms: 300, max_edge: 2560 }).unwrap();
-    let capture = WithPlugin { hub: hub.clone(), fallback: world.clone() };
+    hub.serve_on(listener, Wire { min_interval_ms: 300, max_edge: 2560, pace: None }).unwrap();
+    let capture = WithPlugin { hubs: vec![hub.clone()], fallback: world.clone() };
     let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 300 };
     let (svc, handle) = Service::new(cfg, opts, store.clone(), world.clone(), capture);
     let name = format!("lapsit-test-pluginjs-{}.sock", std::process::id());

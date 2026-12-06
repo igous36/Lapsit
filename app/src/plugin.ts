@@ -1,4 +1,4 @@
-// Photoshop 插件的安装：设置页的按钮和启动时的提示共用。
+// Photoshop、Krita 插件的安装：设置页的按钮和启动时的提示共用。
 
 import { api, errText } from './api';
 import { confirmDialog, toast } from './overlay';
@@ -57,4 +57,52 @@ export async function offerPluginInstall(): Promise<void> {
     return;
   }
   await installPlugin();
+}
+
+let kritaError: string | null = null;
+
+/** 上次安装 Krita 插件失败的原因；成功后清空 */
+export function kritaPluginError(): string | null {
+  return kritaError;
+}
+
+/** 安装或更新 Krita 插件（复制到 Krita 的插件目录并在 Krita 设置中启用，不需要管理员权限）。成功返回 true */
+export async function installKritaPlugin(): Promise<boolean> {
+  let ok = false;
+  try {
+    await api.installKritaPlugin();
+    kritaError = null;
+    ok = true;
+    toast('Krita 插件已安装并启用，重启 Krita 后生效。');
+  } catch (e) {
+    kritaError = errText(e);
+    toast(kritaError, undefined, 8000);
+  }
+  for (const f of listeners) f();
+  return ok;
+}
+
+/**
+ * 启动时：本机有 Krita，Krita 插件却没装或版本旧了，弹窗让用户选择是否安装。
+ * 选“暂不安装”记下当前插件版本，同一版本不再提示（设置页仍可安装）。
+ */
+export async function offerKritaPluginInstall(): Promise<void> {
+  const [st, prefs] = await Promise.all([api.kritaPluginStatus(), api.prefs()]).catch(() => [null, null] as const);
+  if (!st || !prefs || !st.available || !st.version || !st.krita || (st.installed === 'current' && st.enabled)) return;
+  if (prefs.kritaPromptDismissed === st.version) return;
+  const outdated = st.installed === 'outdated';
+  const running = st.running ? '安装前需先关闭 Krita。' : '';
+  const ok = await confirmDialog({
+    title: outdated ? '更新 Krita 插件' : '安装 Krita 插件',
+    message: outdated
+      ? `已安装的 Lapsit Krita 插件（v${st.installedVersion}）可更新至 v${st.version}。${running}重启 Krita 后生效。`
+      : `检测到 Krita。安装 Lapsit 插件后，可直接读取 Krita 画布进行录制，画面不受缩放、旋转与翻转视图影响，录制服务随 Krita 自动启动。${running}无需管理员权限，重启 Krita 后生效。`,
+    ok: outdated ? '更新' : '安装',
+    cancel: outdated ? '暂不更新' : '暂不安装',
+  });
+  if (!ok) {
+    await api.setPrefs({ ...prefs, kritaPromptDismissed: st.version }).catch(() => {});
+    return;
+  }
+  await installKritaPlugin();
 }

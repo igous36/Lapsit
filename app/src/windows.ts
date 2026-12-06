@@ -49,7 +49,13 @@ export function openArtwork(id: string): void {
 }
 
 /** 打开设置窗口；section：滚到哪个分区（新开的窗口从 localStorage 读，开着的窗口收到 settings-section 事件） */
+let settingsOpening = 0;
+
 export function openSettings(section?: string): void {
+  // 窗口还在建的时候再点：不重复发请求（要滚到某个分区的照发，开着的窗口会收到事件）
+  const now = Date.now();
+  if (!section && now - settingsOpening < 1500) return;
+  settingsOpening = now;
   try {
     if (section) localStorage.setItem(SECTION_KEY, section);
   } catch {

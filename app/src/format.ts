@@ -83,5 +83,6 @@ export function sourceName(source: string | null | undefined): string {
   if (!source) return '';
   if (source === 'window') return '窗口录制';
   if (source === 'sai-canvas') return '画布（SAI 内存读取）';
+  if (source === 'krita-plugin') return '画布（Krita 插件）';
   return '画布（Photoshop 插件）';
 }

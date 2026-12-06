@@ -1,14 +1,15 @@
-//! Photoshop 插件来源：插件在 PS 里取整张画布的合成图，通过本机 WebSocket 发过来。
+//! 绘画软件插件来源：Photoshop（UXP 插件）和 Krita（Python 插件）在软件里取整张画布的合成图，通过本机 WebSocket 发过来。
 //!
-//! 和窗口捕获比：只有画布本身，不带界面，也不受缩放、平移影响。插件连着的时候，录 PS 优先用它，
-//! 断开了就退回窗口捕获（见 [`WithPlugin`]）。
+//! 和窗口捕获比：只有画布本身，不带界面，也不受缩放、平移、旋转影响。插件连着的时候，录这个软件优先用它，
+//! 断开了就退回窗口捕获（见 [`WithPlugin`]）。每个软件一个 [`PluginHub`]、一个端口（PS 47810，Krita 47811），
+//! 两个软件可以同时连着，互不顶替。
 //!
-//! 连接上的消息（一行 JSON 一条，帧数据是紧跟在 `frame` 后面的一条二进制消息）：
+//! 连接上的消息（一行 JSON 一条，帧数据是紧跟在 `frame` 后面的一条二进制消息），两个插件一样：
 //!
-//! - 插件 → 服务：`{"type":"hello","ps_version":"..","plugin_version":".."}`，
+//! - 插件 → 服务：`{"type":"hello","ps_version":"..","plugin_version":".."}`（Krita 插件发 `app_version`），
 //!   `{"type":"documents","active":1,"docs":[{"id":1,"title":"sea.psd"}]}`（打开的文档有变化时发，供用户选录哪几张），
 //!   `{"type":"frame","width":w,"height":h,"components":3|4,"doc_id":1,"doc_title":".."}` + 像素（RGB 或 RGBA，逐行紧排）
-//! - 服务 → 插件：`{"type":"config","min_interval_ms":2000,"max_edge":3072,"recorder_path":"C:\\..\\lapsit-recorder.exe"}`，
+//! - 服务 → 插件：`{"type":"config","min_interval_ms":2000,"max_edge":3072,"pace":"balanced"（只发给 Krita：smooth / balanced / frames）,"recorder_path":"C:\\..\\lapsit-recorder.exe"}`，
 //!   `{"type":"state","capturing":true,"doc_title":"sea.psd","doc_id":1}`（只有在录、没暂停时才取图；`doc_title` / `doc_id`
 //!   是正在录的那个文档，插件只发这张画的画面，切到别的画布时不发，多开文档时不会串到一张作品里）
 //!
@@ -34,15 +35,82 @@ use tungstenite::{Error as WsError, Message};
 #[serde(default)]
 pub struct PluginConfig {
     pub enabled: bool,
-    /// 只监听 127.0.0.1。
+    /// PS 插件的端口，只监听 127.0.0.1。
     pub port: u16,
-    /// 插件取图的长边上限。插件按 PS 缩略层级取不超过它的最大一层（长宽逐次减半），越大 PS 每次占用越久。
+    /// Krita 插件的端口，只监听 127.0.0.1。
+    pub krita_port: u16,
+    /// 插件取图的长边上限。PS 插件按缩略层级取不超过它的最大一层（长宽逐次减半），越大 PS 每次占用越久；
+    /// Krita 插件直接缩到不超过它。
     pub max_edge: u32,
+    /// Krita 插件读画布的时机。
+    pub krita_pace: KritaPace,
+}
+
+/// Krita 插件什么时候读画布。每次读画布占 Krita 主线程约几十毫秒，正好碰上落笔那一笔会顿一下。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KritaPace {
+    /// 流畅优先：停笔 0.4 秒后才读，快速连画时帧少。
+    Smooth,
+    /// 均衡：抬笔 0.15 秒后读；一直在画时，满了取帧间隔就在下一次抬笔时读。笔按着时不读。
+    #[default]
+    Balanced,
+    /// 帧数优先：笔按着也按取帧间隔读，帧最全，每次会让 Krita 顿一下。
+    Frames,
+}
+
+impl KritaPace {
+    fn wire(self) -> &'static str {
+        match self {
+            KritaPace::Smooth => "smooth",
+            KritaPace::Balanced => "balanced",
+            KritaPace::Frames => "frames",
+        }
+    }
 }
 
 impl Default for PluginConfig {
     fn default() -> Self {
-        Self { enabled: true, port: 47810, max_edge: 3072 }
+        Self { enabled: true, port: 47810, krita_port: 47811, max_edge: 3072, krita_pace: KritaPace::Balanced }
+    }
+}
+
+/// 哪个软件的插件。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PluginApp {
+    #[default]
+    Photoshop,
+    Krita,
+}
+
+impl PluginApp {
+    /// 这个进程是不是这个软件。
+    pub fn matches(self, process: &str) -> bool {
+        match self {
+            PluginApp::Photoshop => is_photoshop(process),
+            PluginApp::Krita => is_krita(process),
+        }
+    }
+
+    /// 记在会话里的来源名。
+    pub fn source(self) -> &'static str {
+        match self {
+            PluginApp::Photoshop => "ps-plugin",
+            PluginApp::Krita => "krita-plugin",
+        }
+    }
+
+    /// 日志里的称呼。
+    pub fn label(self) -> &'static str {
+        match self {
+            PluginApp::Photoshop => "PS 插件",
+            PluginApp::Krita => "Krita 插件",
+        }
+    }
+
+    /// 这个进程对应的插件。
+    pub fn of(process: &str) -> Option<PluginApp> {
+        [PluginApp::Photoshop, PluginApp::Krita].into_iter().find(|a| a.matches(process))
     }
 }
 
@@ -51,6 +119,8 @@ impl Default for PluginConfig {
 pub struct Wire {
     pub min_interval_ms: u64,
     pub max_edge: u32,
+    /// 读画布的时机（只发给 Krita 插件）。
+    pub pace: Option<KritaPace>,
 }
 
 /// 单帧最多这么多像素（16384²），防止坏数据把内存吃光。
@@ -60,7 +130,7 @@ const MAX_PIXELS: u64 = 16384 * 16384;
 #[serde(tag = "type", rename_all = "snake_case")]
 enum FromPlugin {
     Hello {
-        #[serde(default)]
+        #[serde(default, alias = "app_version")]
         ps_version: String,
         #[serde(default)]
         plugin_version: String,
@@ -100,6 +170,8 @@ enum ToPlugin {
         min_interval_ms: u64,
         max_edge: u32,
         #[serde(skip_serializing_if = "Option::is_none")]
+        pace: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         recorder_path: Option<String>,
     },
     State {
@@ -126,13 +198,22 @@ struct HubState {
     docs: Option<OpenDocuments>,
 }
 
-/// 插件连接的共享状态。克隆出来的都指向同一份。
+/// 一个软件的插件连接的共享状态。克隆出来的都指向同一份。`default()` 是 PS 的。
 #[derive(Clone, Default)]
 pub struct PluginHub {
     inner: Arc<Mutex<HubState>>,
+    app: PluginApp,
 }
 
 impl PluginHub {
+    pub fn new(app: PluginApp) -> Self {
+        Self { inner: Arc::default(), app }
+    }
+
+    pub fn app(&self) -> PluginApp {
+        self.app
+    }
+
     pub fn connected(&self) -> bool {
         self.inner.lock().expect("锁").client.is_some()
     }
@@ -177,6 +258,11 @@ impl PluginHub {
         let s = self.inner.lock().expect("锁");
         let Some(want) = s.document.as_ref() else { return true };
         if title.is_none() && id.is_none() {
+            return true;
+        }
+        // Krita 没保存的画：服务只从窗口标题知道是“[未保存]”，对不上插件里的名字。
+        // Krita 只有一个主窗口、插件只取当前激活的画，这时照收
+        if self.app == PluginApp::Krita && want.id.is_none() && !lapsit_core::artwork::looks_like_file(&want.name) {
             return true;
         }
         want.same(&DocRef { name: title.unwrap_or_default().to_string(), id })
@@ -224,11 +310,11 @@ impl PluginHub {
                         let hub = hub.clone();
                         let _ = std::thread::Builder::new().name("lapsit-plugin-conn".into()).spawn(move || {
                             if let Err(e) = handle(stream, &hub, wire) {
-                                crate::log!("PS 插件连接出错：{e}");
+                                crate::log!("{}连接出错：{e}", hub.app.label());
                             }
                         });
                     }
-                    Err(e) => crate::log!("PS 插件连接失败：{e}"),
+                    Err(e) => crate::log!("{}连接失败：{e}", hub.app.label()),
                 }
             }
         })
@@ -259,16 +345,16 @@ fn handle(stream: TcpStream, hub: &PluginHub, wire: Wire) -> anyhow::Result<()> 
     // 读超时让循环能定期把“该不该取图”推给插件
     ws.get_ref().set_read_timeout(Some(Duration::from_millis(200)))?;
     let id = hub.register();
-    crate::log!("PS 插件连上了");
+    crate::log!("{}连上了", hub.app.label());
     let result = serve_conn(&mut ws, hub, id, wire);
     hub.unregister(id);
-    crate::log!("PS 插件断开了");
+    crate::log!("{}断开了", hub.app.label());
     result
 }
 
 fn serve_conn(ws: &mut tungstenite::WebSocket<TcpStream>, hub: &PluginHub, id: u64, wire: Wire) -> anyhow::Result<()> {
     let recorder_path = std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned());
-    send(ws, &ToPlugin::Config { min_interval_ms: wire.min_interval_ms, max_edge: wire.max_edge, recorder_path })?;
+    send(ws, &ToPlugin::Config { min_interval_ms: wire.min_interval_ms, max_edge: wire.max_edge, pace: wire.pace.map(KritaPace::wire), recorder_path })?;
     let mut told: Option<(bool, Option<DocRef>)> = None;
     let mut header: Option<FrameHeader> = None;
     // 上一次因为不是正在录的文档而丢帧的文档名，同一张只记一行日志
@@ -289,7 +375,11 @@ fn serve_conn(ws: &mut tungstenite::WebSocket<TcpStream>, hub: &PluginHub, id: u
         match ws.read() {
             Ok(Message::Text(t)) => match serde_json::from_str::<FromPlugin>(t.as_str()) {
                 Ok(FromPlugin::Hello { ps_version, plugin_version }) => {
-                    crate::log!("PS 插件 {plugin_version}，Photoshop {ps_version}");
+                    let app = match hub.app {
+                        PluginApp::Photoshop => "Photoshop",
+                        PluginApp::Krita => "Krita",
+                    };
+                    crate::log!("{} {plugin_version}，{app} {ps_version}", hub.app.label());
                 }
                 Ok(FromPlugin::Frame(h)) => header = Some(h),
                 Ok(FromPlugin::Documents { active, docs }) => {
@@ -351,10 +441,20 @@ pub(crate) fn is_photoshop(process: &str) -> bool {
     process.eq_ignore_ascii_case("Photoshop.exe") || process.eq_ignore_ascii_case("Photoshop")
 }
 
-/// 录 PS 时插件连着就用插件，否则用窗口捕获；用窗口捕获时插件一连上就让服务换过来。
+pub(crate) fn is_krita(process: &str) -> bool {
+    process.eq_ignore_ascii_case("krita.exe") || process.eq_ignore_ascii_case("krita")
+}
+
+/// 录有插件的软件（PS、Krita）时插件连着就用插件，否则用窗口捕获；用窗口捕获时插件一连上就让服务换过来。
 pub struct WithPlugin<C> {
-    pub hub: PluginHub,
+    pub hubs: Vec<PluginHub>,
     pub fallback: C,
+}
+
+impl<C> WithPlugin<C> {
+    fn hub_for(&self, process: &str) -> Option<&PluginHub> {
+        self.hubs.iter().find(|h| h.app.matches(process))
+    }
 }
 
 struct PluginSession(PluginHub);
@@ -367,11 +467,11 @@ impl CaptureSession for PluginSession {
         self.0.connected()
     }
     fn kind(&self) -> &'static str {
-        "ps-plugin"
+        self.0.app.source()
     }
 }
 
-/// PS 的窗口捕获：插件连上了就算被取代。
+/// 有插件的软件的窗口捕获：插件连上了就算被取代。
 struct WindowWhilePluginAway {
     inner: Box<dyn CaptureSession>,
     hub: PluginHub,
@@ -400,23 +500,26 @@ impl<C: CaptureBackend> CaptureBackend for WithPlugin<C> {
         interval_ms: u64,
         sink: FrameSink,
     ) -> anyhow::Result<Box<dyn CaptureSession>> {
-        if !is_photoshop(&target.process) {
+        let Some(hub) = self.hub_for(&target.process) else {
             return self.fallback.start(target, crop, interval_ms, sink);
-        }
-        if self.hub.connected() {
-            self.hub.attach(sink);
-            return Ok(Box::new(PluginSession(self.hub.clone())));
+        };
+        if hub.connected() {
+            hub.attach(sink);
+            return Ok(Box::new(PluginSession(hub.clone())));
         }
         let inner = self.fallback.start(target, crop, interval_ms, sink)?;
-        Ok(Box::new(WindowWhilePluginAway { inner, hub: self.hub.clone() }))
+        Ok(Box::new(WindowWhilePluginAway { inner, hub: hub.clone() }))
     }
 
     fn set_document(&self, document: Option<&DocRef>) {
-        self.hub.set_document(document);
+        // 没在录的那个软件的插件不取图（capturing 是 false），文档设成什么都不影响
+        for h in &self.hubs {
+            h.set_document(document);
+        }
     }
 
-    fn documents(&self) -> Option<OpenDocuments> {
-        self.hub.documents()
+    fn documents(&self, process: &str) -> Option<OpenDocuments> {
+        self.hub_for(process)?.documents()
     }
 }
 

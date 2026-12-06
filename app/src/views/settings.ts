@@ -1,7 +1,7 @@
 // 设置窗口。录制服务的设置改了马上存；录制服务在待机时自动重启让它生效，在录制时提示稍后重启（config.ts）。
 // 绑定的绘画软件在主窗口的“绘画软件”页，这里不重复。
 
-import { api, errText, type Config, type ConfigView, type ExportDir, type FfmpegInfo, type PluginStatus, type Prefs } from '../api';
+import { api, errText, type Config, type ConfigView, type ExportDir, type FfmpegInfo, type KritaPace, type KritaPluginStatus, type PluginStatus, type Prefs } from '../api';
 import { button, el, I, segmented, select, svgIcon, toggle } from '../dom';
 import { appName, bytes } from '../format';
 import { confirmDialog, toast } from '../overlay';
@@ -12,9 +12,44 @@ import { onConfigChanged, onPendingRestart, restartRecorder, saveConfig } from '
 import type { View } from '../main';
 import { autoUpdateTurnedOn, startUpdate, updater } from '../update';
 import { aboutUpdateLine } from '../update-labels';
-import { installPlugin, onPluginChange, pluginError } from '../plugin';
+import { installKritaPlugin, installPlugin, kritaPluginError, onPluginChange, pluginError } from '../plugin';
 
 declare const __APP_VERSION__: string;
+
+type TabId = 'record' | 'storage' | 'plugins' | 'export' | 'general';
+
+/** 标签页：每页一句说明，下面是若干分区 */
+const TABS: { id: TabId; label: string; desc: string; sections: [string, string][] }[] = [
+  {
+    id: 'record',
+    label: '录制',
+    desc: '录制服务为独立后台进程，负责画面捕获与帧存储。关闭 Lapsit 不影响录制。',
+    sections: [
+      ['service', '录制服务'],
+      ['pause', '自动暂停'],
+    ],
+  },
+  { id: 'storage', label: '存储', desc: '帧仓库位置、存帧间隔与画质。', sections: [['storage', '帧仓库与画质']] },
+  {
+    id: 'plugins',
+    label: '插件',
+    desc: '插件直接读取画布合成图像，不含界面元素，不受视图缩放、平移与旋转影响。',
+    sections: [
+      ['plugin', 'Photoshop'],
+      ['krita', 'Krita'],
+    ],
+  },
+  { id: 'export', label: '导出', desc: '导出视频的默认位置与编码组件。', sections: [['ffmpeg', '导出位置与编码']] },
+  {
+    id: 'general',
+    label: '常规',
+    desc: '外观、窗口行为与版本更新。',
+    sections: [
+      ['general', '外观与窗口'],
+      ['update', '更新'],
+    ],
+  },
+];
 
 export class SettingsView implements View {
   readonly root = el('section', { class: 'view view--settings', 'aria-label': '设置' });
@@ -23,8 +58,9 @@ export class SettingsView implements View {
   private v: ConfigView | null = null;
   private ff: FfmpegInfo | null = null;
   private plugin: PluginStatus | null = null;
+  private krita: KritaPluginStatus | null = null;
   private exportDir: ExportDir | null = null;
-  private prefs: Prefs = { ffmpegPath: null, closeToTray: false, autoUpdate: true, exportDir: null, pluginPromptDismissed: null, alwaysOnTop: false, darkHint: false };
+  private prefs: Prefs = { ffmpegPath: null, closeToTray: false, autoUpdate: true, exportDir: null, pluginPromptDismissed: null, kritaPromptDismissed: null, alwaysOnTop: false, darkHint: false };
   private unsubPlugin: (() => void) | null = null;
   private autostart = false;
   private usage = 0;
@@ -72,6 +108,8 @@ export class SettingsView implements View {
   private async refreshPlugin(): Promise<void> {
     this.plugin = await api.pluginStatus().catch(() => this.plugin);
     this.renderSection('plugin');
+    this.krita = await api.kritaPluginStatus().catch(() => this.krita);
+    this.renderSection('krita');
   }
 
   private async load(): Promise<void> {
@@ -95,6 +133,10 @@ export class SettingsView implements View {
       this.plugin = p;
       this.renderSection('plugin');
     });
+    void api.kritaPluginStatus().then((k) => {
+      this.krita = k;
+      this.renderSection('krita');
+    });
     void api.storeUsage().then((u) => {
       this.usage = u;
       this.renderSection('storage');
@@ -113,12 +155,16 @@ export class SettingsView implements View {
 
   /** 滚到某个分区（主窗口里点“更新”、插件提示等跳过来） */
   scrollTo(id: string): void {
-    const sec = document.getElementById(`s-${id}`);
-    if (!sec) {
+    if (!this.v) {
       this.pendingSection = id;
       return;
     }
-    sec.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    const tab = TABS.find((t) => t.sections.some(([s]) => s === id));
+    if (tab && tab.id !== this.tab) {
+      this.tab = tab.id;
+      this.render();
+    }
+    document.getElementById(`s-${id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
 
   private showRestartBar(): void {
@@ -133,13 +179,13 @@ export class SettingsView implements View {
   }
 
   private sections = new Map<string, HTMLElement>();
+  private tab: TabId = 'record';
+  private tabBtns = new Map<TabId, HTMLButtonElement>();
 
-  private section(id: string, title: string, desc?: string): HTMLElement {
-    const body = el('div', { class: 'section__body' });
-    const sec = el('section', { class: 'card section', id: `s-${id}` }, [
-      el('div', { class: 'section__head' }, [el('h2', {}, [title]), desc ? el('p', { class: 'section__desc' }, [desc]) : null]),
-      body,
-    ]);
+  /** 一个分区：表头一样的细行（分区名），下面是设置项 */
+  private section(id: string, title: string): HTMLElement {
+    const body = el('div', { class: 'set-list__body' });
+    const sec = el('section', { class: 'set-list', id: `s-${id}` }, [el('div', { class: 'set-list__head' }, [el('h2', {}, [title])]), body]);
     this.sections.set(id, body);
     return sec;
   }
@@ -147,19 +193,30 @@ export class SettingsView implements View {
   private row(label: string, control: Node | null, hint?: string): HTMLElement {
     return el('div', { class: 'set-row' }, [
       el('div', { class: 'set-row__text' }, [el('div', { class: 'set-row__label' }, [label]), hint ? el('div', { class: 'set-row__hint' }, [hint]) : null]),
-      control ? el('div', { class: 'set-row__control' }, [control]) : null,
+      el('div', { class: 'set-row__control' }, control ? [control] : []),
     ]);
   }
 
+  /** 只读的值：等宽小标签 */
+  private value(text: string): HTMLElement {
+    return el('span', { class: 'value-chip mono' }, [text]);
+  }
+
   private render(): void {
+    this.sections.clear();
+    this.tabBtns.clear();
+    const tabs = el('div', { class: 'tabs', role: 'tablist', 'aria-label': '设置分类' });
+    for (const t of TABS) {
+      const b = el('button', { type: 'button', class: 'tab', role: 'tab', 'aria-selected': String(t.id === this.tab) }, [t.label]);
+      b.addEventListener('click', () => this.selectTab(t.id));
+      this.tabBtns.set(t.id, b);
+      tabs.append(b);
+    }
+    const tab = TABS.find((t) => t.id === this.tab)!;
     this.body.replaceChildren(
-      this.section('service', '录制服务', '独立后台进程，负责画面捕获与帧存储。关闭 Lapsit 不影响录制。'),
-      this.section('pause', '自动暂停', '仅记录有效绘制时间，暂停时段不计入活跃时长。'),
-      this.section('storage', '帧仓库与画质'),
-      this.section('plugin', 'Photoshop 插件', '直接读取画布合成图像，不含界面元素，不受缩放与平移影响。'),
-      this.section('ffmpeg', '导出', '导出视频的默认位置与编码组件。'),
-      this.section('update', '更新'),
-      this.section('general', '常规'),
+      el('header', { class: 'settings__head' }, [el('h1', {}, ['设置']), el('p', {}, [tab.desc])]),
+      tabs,
+      el('div', { class: 'settings__panel', role: 'tabpanel' }, tab.sections.map(([id, title]) => this.section(id, title))),
     );
     for (const id of this.sections.keys()) this.renderSection(id);
     if (this.pendingSection) {
@@ -167,6 +224,13 @@ export class SettingsView implements View {
       this.pendingSection = null;
       requestAnimationFrame(() => this.scrollTo(id));
     }
+  }
+
+  private selectTab(id: TabId): void {
+    if (id === this.tab) return;
+    this.tab = id;
+    this.render();
+    this.root.scrollTop = 0;
   }
 
   private renderSection(id: string): void {
@@ -181,6 +245,8 @@ export class SettingsView implements View {
         return body.replaceChildren(...this.storageRows());
       case 'plugin':
         return body.replaceChildren(...this.pluginRows());
+      case 'krita':
+        return body.replaceChildren(...this.kritaRows());
       case 'ffmpeg':
         return body.replaceChildren(...this.ffmpegRows());
       case 'update':
@@ -250,7 +316,6 @@ export class SettingsView implements View {
             this.renderService();
           }
         }, '开机时启动录制服务'),
-        '用于录制 SAI、Clip Studio Paint 等无插件的软件。开启后录制服务常驻后台，内存占用约 10 MB。仅使用 Photoshop 插件时无需开启。',
       ),
       this.row('绘画软件全部关闭后', exitSel, this.autostart ? '已开启开机启动，录制服务始终保持运行。' : undefined),
     );
@@ -300,7 +365,7 @@ export class SettingsView implements View {
     };
     renderChips();
     return [
-      this.row('无输入暂停', idle, '超过设定时长无键盘、鼠标或数位板输入时自动暂停。'),
+      this.row('无输入暂停', idle, '超过设定时长无键盘、鼠标或数位板输入时自动暂停。暂停时段不计入活跃时长。'),
       this.row(
         '绘画软件不在前台时暂停',
         toggle(a.pause_when_unfocused, (v) => {
@@ -420,7 +485,7 @@ export class SettingsView implements View {
     const rows = [
       this.row('插件', actions, `${st}。要求 Photoshop 2023（24.2）及以上版本。安装需要管理员权限，重启 Photoshop 后生效。插件随 Photoshop 启动录制服务。`),
     ];
-    if (p) rows.push(this.row('本机 Photoshop', null, p.photoshop.length ? p.photoshop.join('、') : '未检测到受支持的 Photoshop'));
+    if (p) rows.push(this.row('本机 Photoshop', this.value(p.photoshop.length ? p.photoshop.join('、') : '未检测到')));
     const err = pluginError();
     if (err) {
       // 装不上时给手动安装的路：打开插件文件夹，用管理员 PowerShell 运行里面的 install-sideload.ps1
@@ -449,10 +514,65 @@ export class SettingsView implements View {
           this.cfg.plugin.enabled = x;
           this.commit();
         }, '使用插件读取画布'),
-        '关闭后 Photoshop 改用窗口录制。',
+        '关闭后 Photoshop 与 Krita 改用窗口录制。',
       ),
       this.row('读图长边上限', maxEdge, '数值越大画面越清晰，单次读取占用 Photoshop 的时间越长。'),
     ];
+  }
+
+  private kritaRows(): HTMLElement[] {
+    const k = this.krita;
+    const st = !k
+      ? '检查中'
+      : !k.available
+        ? '安装包未包含插件'
+        : k.installed === 'outdated'
+          ? `可更新 · 当前 v${k.installedVersion}`
+          : k.installed === 'current'
+            ? k.enabled
+              ? `已安装 · v${k.installedVersion}`
+              : `已安装 · v${k.installedVersion} · 未在 Krita 中启用`
+            : '未安装';
+    const ready = k?.installed === 'current' && k.enabled;
+    const install = button(k?.installed === 'outdated' ? '更新插件' : ready ? '重新安装' : k?.installed === 'current' ? '启用插件' : '安装插件', ready ? 'secondary' : 'primary', I.download);
+    install.disabled = !k?.available;
+    install.addEventListener('click', () => {
+      install.disabled = true;
+      void installKritaPlugin();
+    });
+    const rows = [
+      this.row(
+        '插件',
+        el('div', { class: 'inline' }, [install]),
+        `${st}。要求 Krita 5.0 及以上版本。安装前需关闭 Krita，无需管理员权限，重启 Krita 后生效。插件随 Krita 启动录制服务。`,
+      ),
+    ];
+    if (k) rows.push(this.row('本机 Krita', this.value(k.krita ? (k.running ? '已检测到 · 正在运行' : '已检测到') : '未检测到')));
+    const err = kritaPluginError();
+    if (err) rows.push(this.row('安装失败', null, err));
+    const pace = select<KritaPace>(
+      [
+        { value: 'smooth', label: '流畅优先' },
+        { value: 'balanced', label: '均衡' },
+        { value: 'frames', label: '帧数优先' },
+      ],
+      this.cfg.plugin.krita_pace ?? 'balanced',
+      (x) => {
+        this.cfg.plugin.krita_pace = x;
+        this.commit();
+        this.renderSection('krita');
+      },
+      'Krita 取帧节奏',
+    );
+    const paceHint: Record<KritaPace, string> = {
+      smooth: '停笔 0.4 秒后读取画布，快速连续绘制时帧数较少。',
+      balanced: '抬笔后读取画布，连续绘制时按取帧间隔出帧；落笔期间不读取。',
+      frames: '落笔期间也按取帧间隔读取画布，帧数最全；每次读取会使 Krita 短暂停顿。',
+    };
+    rows.push(this.row('取帧节奏', pace, paceHint[this.cfg.plugin.krita_pace ?? 'balanced']));
+    // 开关和读图长边上限与 Photoshop 插件共用
+    rows.push(this.row('读图设置', null, '“使用插件读取画布”和“读图长边上限”与 Photoshop 插件共用。'));
+    return rows;
   }
 
   private ffmpegRows(): HTMLElement[] {

@@ -8,6 +8,7 @@ mod artikit;
 mod assets;
 mod export;
 mod ffmpeg_setup;
+mod krita;
 mod library;
 mod paths;
 mod prefs;
@@ -110,6 +111,8 @@ pub fn run() {
             settings::autostart_set,
             settings::ps_plugin_status,
             settings::ps_plugin_install,
+            krita::krita_plugin_status,
+            krita::krita_plugin_install,
             settings::open_location,
             settings::reveal,
             settings::open_media,
