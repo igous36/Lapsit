@@ -81,5 +81,7 @@ export function appName(process: string | null | undefined): string {
 
 export function sourceName(source: string | null | undefined): string {
   if (!source) return '';
-  return source === 'window' ? '窗口录制' : '画布（插件）';
+  if (source === 'window') return '窗口录制';
+  if (source === 'sai-canvas') return '画布（SAI 内存读取）';
+  return '画布（Photoshop 插件）';
 }
