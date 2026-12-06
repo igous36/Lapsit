@@ -163,6 +163,7 @@ export class DetailView {
     this.range.value = String(i);
     this.range.style.setProperty('--p', `${(i / Math.max(1, this.frames.length - 1)) * 100}%`);
     // 拖动、播放时用小图，停下 150ms 后换原图
+    if (f.w > 0 && f.h > 0) this.img.style.setProperty('--ar', String(f.w / f.h));
     this.img.src = fileSrc(framePath(d, f, full ? 'frames' : 'thumbs'));
     clearTimeout(this.fullTimer);
     if (!full) this.fullTimer = window.setTimeout(() => !this.playing && (this.img.src = fileSrc(framePath(d, f, 'frames'))), 150);
