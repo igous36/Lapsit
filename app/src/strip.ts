@@ -6,7 +6,7 @@
 // 作品详情（回看、导出）和设置各开一个窗口（windows.ts）。
 
 import { api, emitAll, errText, fileSrc, listen, recorderWindows, type ArtworkSummary, type DocRef, type Snapshot, type Status, type WindowInfo } from './api';
-import { el, I, iconButton, svgIcon } from './dom';
+import { el, I, iconButton, svgIcon, type Icon } from './dom';
 import { appName, count, durationWords, relativeDay } from './format';
 import { confirmDialog, pickDialog, pickManyDialog, toast } from './overlay';
 import { current as recorderNow, isRecording, onFrameSaved, subscribe } from './recorder';
@@ -129,7 +129,7 @@ export class Strip {
 
     // 左边图标栏
     const rail = el('nav', { class: 'rail', 'aria-label': '页面' });
-    const railBtn = (id: Page | 'settings', icon: string[], label: string) => {
+    const railBtn = (id: Page | 'settings', icon: Icon, label: string) => {
       const b = el('button', { type: 'button', class: 'rail__btn', 'aria-label': label, title: label }, [svgIcon(icon, 20)]);
       this.railBtns.set(id, b);
       return b;
