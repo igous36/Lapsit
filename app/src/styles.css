@@ -1735,33 +1735,33 @@ h2 {
 }
 
 .view--settings {
-  padding: 16px 40px 40px;
+  padding: 10px 32px 32px;
 }
 
 .settings__head h1 {
   margin: 0;
-  font-size: 28px;
+  font-size: 22px;
   font-weight: 700;
   letter-spacing: -0.01em;
 }
 
 .settings__head p {
-  margin: 8px 0 0;
-  font-size: 14px;
-  line-height: 1.6;
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
   color: var(--color-text-secondary);
 }
 
 .tabs {
   display: flex;
-  gap: 28px;
-  margin-top: 24px;
+  gap: 24px;
+  margin-top: 14px;
   border-bottom: 1px solid var(--color-divider);
 }
 
 .tab {
   position: relative;
-  padding: 10px 0 12px;
+  padding: 8px 0 9px;
   border: 0;
   background: none;
   color: var(--color-text-secondary);
@@ -1791,32 +1791,33 @@ h2 {
 .settings__panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 4px;
 }
 
 .set-list__head {
-  padding: 18px 0 12px;
+  padding: 14px 0 8px;
   border-bottom: 1px solid var(--color-divider);
 }
 
 .set-list__head h2 {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--color-text-secondary);
 }
 
 .set-list__body {
-  padding-top: 6px;
+  padding-top: 2px;
 }
 
 /* 一行：左边名称 + 灰色说明，右边一列控件，各行左对齐 */
 .set-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(220px, 42%);
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 36%);
   align-items: center;
-  gap: 32px;
-  padding: 14px 0;
+  gap: 24px;
+  min-height: 44px;
+  padding: 7px 0;
 }
 
 .set-row__text {
@@ -1824,14 +1825,14 @@ h2 {
 }
 
 .set-row__label {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 500;
 }
 
 .set-row__hint {
-  margin-top: 4px;
-  font-size: 13px;
-  line-height: 1.6;
+  margin-top: 1px;
+  font-size: 12.5px;
+  line-height: 1.5;
   color: var(--color-text-secondary);
   white-space: pre-line;
   overflow-wrap: anywhere;
@@ -1839,7 +1840,7 @@ h2 {
 }
 
 p.set-row__hint {
-  margin: 4px 0 14px;
+  margin: 2px 0 8px;
 }
 
 .set-row__control {
@@ -1847,13 +1848,29 @@ p.set-row__hint {
   justify-self: start;
 }
 
+.view--settings .btn {
+  height: 32px;
+  padding: 0 14px;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.view--settings .select {
+  height: 32px;
+  font-size: 13px;
+}
+
+.view--settings .chips {
+  padding-bottom: 8px;
+}
+
 .value-chip {
   display: inline-block;
   max-width: 100%;
-  padding: 4px 10px;
+  padding: 3px 8px;
   border-radius: 6px;
   background: var(--color-chip);
-  font-size: 13px;
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
