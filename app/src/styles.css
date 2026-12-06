@@ -1724,56 +1724,114 @@ h2 {
 /* ───────────── 设置页 ───────────── */
 
 .settings-wrap {
-  max-width: 820px;
+  max-width: 860px;
   margin: 0 auto;
 }
 
-
-.settings {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
+/* 设置窗口：整页一个底色，没有卡片；大标题 + 一句说明 + 文字标签页 + 表格式的设置项 */
+.win--settings,
+.win--settings .win__body {
+  background: var(--color-surface);
 }
 
-.section {
-  padding: 22px 24px 10px;
+.view--settings {
+  padding: 16px 40px 40px;
 }
 
-.section__head h2 {
-  font-size: 16px;
+.settings__head h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
 
-.section__desc {
-  margin: 2px 0 0;
-  font-size: 13px;
+.settings__head p {
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.6;
   color: var(--color-text-secondary);
 }
 
-.section__body {
-  margin-top: 10px;
+.tabs {
+  display: flex;
+  gap: 28px;
+  margin-top: 24px;
+  border-bottom: 1px solid var(--color-divider);
 }
 
-.set-row {
+.tab {
+  position: relative;
+  padding: 10px 0 12px;
+  border: 0;
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tab:hover,
+.tab[aria-selected='true'] {
+  color: var(--color-text);
+}
+
+/* 当前页：下面一条 2px 主题色下划线 */
+.tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--color-brand);
+}
+
+.settings__panel {
   display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.set-list__head {
+  padding: 18px 0 12px;
+  border-bottom: 1px solid var(--color-divider);
+}
+
+.set-list__head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.set-list__body {
+  padding-top: 6px;
+}
+
+/* 一行：左边名称 + 灰色说明，右边一列控件，各行左对齐 */
+.set-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 42%);
   align-items: center;
-  gap: 24px;
+  gap: 32px;
   padding: 14px 0;
-  border-top: 1px solid var(--color-divider);
 }
 
 .set-row__text {
-  flex: 1;
   min-width: 0;
 }
 
 .set-row__label {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 500;
 }
 
 .set-row__hint {
-  margin-top: 2px;
+  margin-top: 4px;
   font-size: 13px;
+  line-height: 1.6;
   color: var(--color-text-secondary);
   white-space: pre-line;
   overflow-wrap: anywhere;
@@ -1785,7 +1843,21 @@ p.set-row__hint {
 }
 
 .set-row__control {
-  flex: none;
+  min-width: 0;
+  justify-self: start;
+}
+
+.value-chip {
+  display: inline-block;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--color-chip);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
 }
 
 .binding {
