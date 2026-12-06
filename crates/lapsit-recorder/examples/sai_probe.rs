@@ -126,7 +126,90 @@ mod win {
             off += n as u64;
         }
         if found == 0 {
-            println!("没找到。确认 SAI2 里开着 {w}×{hgt} 的画布");
+            println!("按旧链表结构没找到，改为全内存搜索");
+            deep(h, base, image, w, hgt);
+        }
+    }
+
+    /// 扫进程所有已提交的可读内存，找连续的两个 i32 = 宽、高；再找 exe 映像里哪些全局变量（一层或两层指针）指到这些结构附近。
+    fn deep(h: HANDLE, base: u64, image: u64, w: i32, hgt: i32) {
+        use windows::Win32::System::Memory::{VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_GUARD, PAGE_NOACCESS};
+        let mut hits: Vec<u64> = Vec::new();
+        let mut addr = 0u64;
+        let mut scanned = 0u64;
+        while addr < 0x7fff_ffff_0000 {
+            let mut mbi = MEMORY_BASIC_INFORMATION::default();
+            let n = unsafe { VirtualQueryEx(h, Some(addr as usize as *const _), &mut mbi, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) };
+            if n == 0 {
+                break;
+            }
+            let start = mbi.BaseAddress as usize as u64;
+            let size = mbi.RegionSize as u64;
+            let readable = mbi.State == MEM_COMMIT && (mbi.Protect.0 & (PAGE_NOACCESS.0 | PAGE_GUARD.0)) == 0 && mbi.Protect.0 != 0;
+            if readable && size <= 1 << 31 {
+                let mut off = 0u64;
+                let mut buf = vec![0u8; 1 << 20];
+                while off < size {
+                    let n = (buf.len() as u64).min(size - off) as usize;
+                    if read(h, start + off, &mut buf[..n]) {
+                        scanned += n as u64;
+                        for i in (0..n.saturating_sub(8)).step_by(4) {
+                            if i32_at(&buf, i) == w && i32_at(&buf, i + 4) == hgt {
+                                hits.push(start + off + i as u64);
+                            }
+                        }
+                    }
+                    off += n as u64;
+                }
+            }
+            addr = start + size;
+        }
+        println!("扫了 {} MB，宽高 {w}×{hgt} 出现 {} 处", scanned >> 20, hits.len());
+        for &x in hits.iter().take(40) {
+            let tag = if x >= base && x < base + image { format!("（exe 内 +0x{:x}）", x - base) } else { String::new() };
+            println!("  0x{x:x}{tag}");
+        }
+        hits.truncate(2000);
+        hits.sort();
+        // 某个值 v 指到某个命中点前 0x1000 字节以内：v 可能是那个结构的起点
+        let near = |v: u64| -> Option<u64> {
+            let i = hits.partition_point(|&x| x < v);
+            hits.get(i).filter(|&&x| x - v < 0x1000).map(|&x| x - v)
+        };
+        let mut chunk = vec![0u8; 0x10000];
+        let mut off = 0u64;
+        let mut shown = 0;
+        while off < image && shown < 60 {
+            let n = chunk.len().min((image - off) as usize);
+            if read(h, base + off, &mut chunk[..n]) {
+                for i in (0..n).step_by(8) {
+                    let v = u64::from_le_bytes(chunk[i..i + 8].try_into().unwrap());
+                    if !(0x10000..=0x7fff_ffff_ffff).contains(&v) {
+                        continue;
+                    }
+                    let g = off + i as u64;
+                    if let Some(k) = near(v) {
+                        println!("全局 +0x{g:x} → 0x{v:x}，宽高在 +0x{k:x}");
+                        shown += 1;
+                    }
+                    if let Some(v2) = u64_at(h, v) {
+                        if let Some(k) = near(v2) {
+                            println!("全局 +0x{g:x} → 0x{v:x} → 0x{v2:x}，宽高在 +0x{k:x}");
+                            shown += 1;
+                            if shown <= 6 {
+                                let mut c = vec![0u8; 0x1000];
+                                if read(h, v2, &mut c) {
+                                    report_canvas(h, v2, &c, w, hgt);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            off += n as u64;
+        }
+        if shown == 0 {
+            println!("exe 里没有全局变量指到这些位置（一两层指针内）");
         }
     }
 
