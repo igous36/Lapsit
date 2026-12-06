@@ -922,12 +922,39 @@ h2 {
   }
 }
 
-/* 搜索 + 排序 */
+/* 搜索 + 排序。只在“作品”页有：切到别的页时收起（高度、上边距收到 0，同时淡出），
+   下面的白卡跟着平滑上移；切回来再展开。收起后 visibility: hidden，Tab 不会停在里面 */
 .search {
   flex: none;
   display: flex;
   gap: 8px;
+  height: 34px;
   margin: 12px 12px 0;
+  transition:
+    height 280ms cubic-bezier(0.65, 0, 0.35, 1),
+    margin-top 280ms cubic-bezier(0.65, 0, 0.35, 1),
+    opacity 160ms ease 120ms,
+    visibility 0s linear 0s;
+}
+
+.search.is-collapsed {
+  height: 0;
+  margin-top: 0;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    height 280ms cubic-bezier(0.65, 0, 0.35, 1),
+    margin-top 280ms cubic-bezier(0.65, 0, 0.35, 1),
+    opacity 120ms ease,
+    visibility 0s linear 280ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .search,
+  .search.is-collapsed {
+    transition: none;
+  }
 }
 
 .search__box {
