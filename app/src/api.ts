@@ -172,7 +172,7 @@ export interface Config {
   jpeg_quality: number;
   max_edge: number;
   capture_interval_ms: number;
-  plugin: { enabled: boolean; port: number; max_edge: number };
+  plugin: { enabled: boolean; port: number; max_edge: number; krita_port?: number; krita_pace?: KritaPace };
   exit_after_idle_secs: number;
   [k: string]: unknown;
 }
@@ -203,6 +203,9 @@ export interface PluginStatus {
   /** 本机装的、插件支持的 Photoshop，新的在前 */
   photoshop: string[];
 }
+
+/** Krita 插件读画布的时机 */
+export type KritaPace = 'smooth' | 'balanced' | 'frames';
 
 export interface KritaPluginStatus {
   available: boolean;

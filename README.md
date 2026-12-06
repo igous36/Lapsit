@@ -129,7 +129,7 @@ Photoshop 不是用 Creative Cloud 装的话，上面两种都会失败（找不
 拒绝了确认框也没关系，面板上有“启动录制服务”按钮。
 
 设置在 `%LOCALAPPDATA%\Artikit\Lapsit\config.json`：帧仓库位置 `store_dir`、绑定的软件和画布区域 `bindings[].crop`
-（相对窗口的 0–1 坐标，不设就录整个窗口）、空闲多久暂停、黑名单应用、插件 `plugin.enabled` / `plugin.max_edge`（插件取图的长边上限，默认 3072，PS 和 Krita 插件共用）/ `plugin.krita_port`（默认 47811）等。
+（相对窗口的 0–1 坐标，不设就录整个窗口）、空闲多久暂停、黑名单应用、插件 `plugin.enabled` / `plugin.max_edge`（插件取图的长边上限，默认 3072，PS 和 Krita 插件共用）/ `plugin.krita_port`（默认 47811）/ `plugin.krita_pace`（Krita 取帧节奏：`smooth`、`balanced`、`frames`）等。
 
 同一个软件开着多张画时，自动录制默认选前台的那张，之后每张画各录进自己的作品。
 也可以只录选定的几张：桌面应用在主窗口点“开始录制”或“录制范围”时勾选，命令行用 `lapsit start --doc`。

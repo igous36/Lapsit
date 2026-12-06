@@ -221,7 +221,7 @@ const config: Config = {
   jpeg_quality: 90,
   max_edge: 3840,
   capture_interval_ms: 250,
-  plugin: { enabled: true, port: 47810, max_edge: 3072 },
+  plugin: { enabled: true, port: 47810, max_edge: 3072, krita_port: 47811, krita_pace: 'balanced' },
   exit_after_idle_secs: 120,
 };
 
