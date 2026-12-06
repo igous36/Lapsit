@@ -71,6 +71,7 @@ export class Strip {
 
   private apps = new AppsPanel();
   private railBtns = new Map<Page | 'settings', HTMLButtonElement>();
+  private iconWarmed = new Set<string>();
 
   private searchRow: HTMLElement;
   private updateBtn: HTMLButtonElement;
@@ -193,6 +194,11 @@ export class Strip {
     const kind = s?.state.kind ?? 'off';
     this.root.dataset.state = snap.running ? kind : 'off';
     const active = !!s && kind !== 'idle';
+    // 录着某个软件：顺手把它的图标读一份存下来。SAI2 这种 exe 里没图标的，只有开着时能从窗口上取
+    if (active && s?.app && !this.iconWarmed.has(s.app.toLowerCase())) {
+      this.iconWarmed.add(s.app.toLowerCase());
+      void api.appIcon(s.app).catch(() => null);
+    }
 
     // 正在录：缩略图换成当前作品；没在录：最近一张作品
     const artwork = active ? (s?.artwork?.id ?? null) : (this.list[0]?.id ?? null);
