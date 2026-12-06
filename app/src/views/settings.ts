@@ -1,7 +1,7 @@
 // 设置窗口。录制服务的设置改了马上存；录制服务在待机时自动重启让它生效，在录制时提示稍后重启（config.ts）。
 // 绑定的绘画软件在主窗口的“绘画软件”页，这里不重复。
 
-import { api, errText, type Config, type ConfigView, type ExportDir, type FfmpegInfo, type PluginStatus, type Prefs } from '../api';
+import { api, errText, type Config, type ConfigView, type ExportDir, type FfmpegInfo, type KritaPluginStatus, type PluginStatus, type Prefs } from '../api';
 import { button, el, I, segmented, select, svgIcon, toggle } from '../dom';
 import { appName, bytes } from '../format';
 import { confirmDialog, toast } from '../overlay';
@@ -12,7 +12,7 @@ import { onConfigChanged, onPendingRestart, restartRecorder, saveConfig } from '
 import type { View } from '../main';
 import { autoUpdateTurnedOn, startUpdate, updater } from '../update';
 import { aboutUpdateLine } from '../update-labels';
-import { installPlugin, onPluginChange, pluginError } from '../plugin';
+import { installKritaPlugin, installPlugin, kritaPluginError, onPluginChange, pluginError } from '../plugin';
 
 declare const __APP_VERSION__: string;
 
@@ -23,8 +23,9 @@ export class SettingsView implements View {
   private v: ConfigView | null = null;
   private ff: FfmpegInfo | null = null;
   private plugin: PluginStatus | null = null;
+  private krita: KritaPluginStatus | null = null;
   private exportDir: ExportDir | null = null;
-  private prefs: Prefs = { ffmpegPath: null, closeToTray: false, autoUpdate: true, exportDir: null, pluginPromptDismissed: null, alwaysOnTop: false, darkHint: false };
+  private prefs: Prefs = { ffmpegPath: null, closeToTray: false, autoUpdate: true, exportDir: null, pluginPromptDismissed: null, kritaPromptDismissed: null, alwaysOnTop: false, darkHint: false };
   private unsubPlugin: (() => void) | null = null;
   private autostart = false;
   private usage = 0;
@@ -72,6 +73,8 @@ export class SettingsView implements View {
   private async refreshPlugin(): Promise<void> {
     this.plugin = await api.pluginStatus().catch(() => this.plugin);
     this.renderSection('plugin');
+    this.krita = await api.kritaPluginStatus().catch(() => this.krita);
+    this.renderSection('krita');
   }
 
   private async load(): Promise<void> {
@@ -94,6 +97,10 @@ export class SettingsView implements View {
     void api.pluginStatus().then((p) => {
       this.plugin = p;
       this.renderSection('plugin');
+    });
+    void api.kritaPluginStatus().then((k) => {
+      this.krita = k;
+      this.renderSection('krita');
     });
     void api.storeUsage().then((u) => {
       this.usage = u;
@@ -157,6 +164,7 @@ export class SettingsView implements View {
       this.section('pause', '自动暂停', '仅记录有效绘制时间，暂停时段不计入活跃时长。'),
       this.section('storage', '帧仓库与画质'),
       this.section('plugin', 'Photoshop 插件', '直接读取画布合成图像，不含界面元素，不受缩放与平移影响。'),
+      this.section('krita', 'Krita 插件', '直接读取画布合成图像，不含界面元素，不受缩放、旋转与翻转视图影响。'),
       this.section('ffmpeg', '导出', '导出视频的默认位置与编码组件。'),
       this.section('update', '更新'),
       this.section('general', '常规'),
@@ -181,6 +189,8 @@ export class SettingsView implements View {
         return body.replaceChildren(...this.storageRows());
       case 'plugin':
         return body.replaceChildren(...this.pluginRows());
+      case 'krita':
+        return body.replaceChildren(...this.kritaRows());
       case 'ffmpeg':
         return body.replaceChildren(...this.ffmpegRows());
       case 'update':
@@ -449,10 +459,45 @@ export class SettingsView implements View {
           this.cfg.plugin.enabled = x;
           this.commit();
         }, '使用插件读取画布'),
-        '关闭后 Photoshop 改用窗口录制。',
+        '关闭后 Photoshop 与 Krita 改用窗口录制。',
       ),
       this.row('读图长边上限', maxEdge, '数值越大画面越清晰，单次读取占用 Photoshop 的时间越长。'),
     ];
+  }
+
+  private kritaRows(): HTMLElement[] {
+    const k = this.krita;
+    const st = !k
+      ? '检查中'
+      : !k.available
+        ? '安装包未包含插件'
+        : k.installed === 'outdated'
+          ? `可更新 · 当前 v${k.installedVersion}`
+          : k.installed === 'current'
+            ? k.enabled
+              ? `已安装 · v${k.installedVersion}`
+              : `已安装 · v${k.installedVersion} · 未在 Krita 中启用`
+            : '未安装';
+    const ready = k?.installed === 'current' && k.enabled;
+    const install = button(k?.installed === 'outdated' ? '更新插件' : ready ? '重新安装' : k?.installed === 'current' ? '启用插件' : '安装插件', ready ? 'secondary' : 'primary', I.download);
+    install.disabled = !k?.available;
+    install.addEventListener('click', () => {
+      install.disabled = true;
+      void installKritaPlugin();
+    });
+    const rows = [
+      this.row(
+        '插件',
+        el('div', { class: 'inline' }, [install]),
+        `${st}。要求 Krita 5.0 及以上版本。安装前需关闭 Krita，无需管理员权限，重启 Krita 后生效。插件随 Krita 启动录制服务。`,
+      ),
+    ];
+    if (k) rows.push(this.row('本机 Krita', null, k.krita ? (k.running ? '已检测到 · 正在运行' : '已检测到') : '未检测到 Krita'));
+    const err = kritaPluginError();
+    if (err) rows.push(this.row('安装失败', null, err));
+    // 开关和读图长边上限与 Photoshop 插件共用
+    rows.push(this.row('读图设置', null, '“使用插件读取画布”和“读图长边上限”与 Photoshop 插件共用。'));
+    return rows;
   }
 
   private ffmpegRows(): HTMLElement[] {

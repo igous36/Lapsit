@@ -17,12 +17,12 @@ use crate::broadcast::Broadcaster;
 use crate::capture::{CaptureBackend, CaptureSession, OpenDocuments};
 use crate::config::{Binding, Config};
 use crate::platform::{Platform, TargetWindow};
-use crate::plugin::is_photoshop;
+use crate::plugin::{is_photoshop, PluginApp};
 use crate::sink::{frame_channel, FrameSink, FrameSource};
 use crate::writer::{EncodeSettings, Writer};
 use crossbeam_channel::{select, tick, unbounded, Receiver, Sender};
 use lapsit_core::activity::{Activity, Interval, PauseReason, RecState};
-use lapsit_core::artwork::{guess_from_title, ps_document_name, same_document, ArtworkGuess};
+use lapsit_core::artwork::{guess_from_title, looks_like_file, ps_document_name, same_document, ArtworkGuess};
 use lapsit_core::frame::Frame;
 use lapsit_core::gate::{ChangeGate, Kept};
 use lapsit_core::now_ms;
@@ -231,12 +231,21 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
 
     /// 窗口标题对应的画布。PS 取标题里 ` @ ` 前的完整文件名（和插件里的文档名一致），
     /// 插件连着时再配上文档 ID；别的软件用从标题认出的名字。
+    ///
+    /// Krita 没保存的画，标题里只有“[未保存]”（跟着界面语言），插件那边对不上这个名字：
+    /// 插件连着、当前激活的也是没保存的画时，直接用插件报的那张（带 ID）。
     fn doc_of(&self, process: &str, title: &str, g: &ArtworkGuess) -> DocRef {
-        if !is_photoshop(process) {
+        let Some(app) = PluginApp::of(process) else {
             return DocRef::named(g.name.clone());
+        };
+        let open = self.capture.documents(process);
+        if app == PluginApp::Krita && !g.saved {
+            if let Some(a) = open.as_ref().and_then(|o| o.active_doc()).filter(|a| !looks_like_file(&a.name)) {
+                return a.clone();
+            }
         }
-        let name = ps_document_name(title);
-        let id = self.capture.documents().and_then(|open| match_open_document(&open, &name));
+        let name = title_document_name(process, title, g);
+        let id = open.and_then(|open| match_open_document(&open, &name));
         DocRef { name, id }
     }
 
@@ -556,7 +565,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
     }
 
     /// 给界面列可录的画布：每个已绑定软件现在开着的窗口，认得出文档的在前、前台窗口排最前。
-    /// PS 插件连着时改成每个打开的文档一条（选项卡模式下所有文档都在一个窗口里，只列窗口就选不了）。
+    /// PS、Krita 插件连着时改成每个打开的文档一条（选项卡模式下所有文档都在一个窗口里，只列窗口就选不了）。
     fn list_windows(&self, only_process: Option<&str>) -> Vec<WindowInfo> {
         let foreground = self.platform.foreground_window();
         let mut out: Vec<WindowInfo> = Vec::new();
@@ -565,14 +574,17 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
                 continue;
             }
             let windows = self.platform.windows(&b.process);
-            if is_photoshop(&b.process) {
-                if let (Some(open), Some(main)) = (self.capture.documents(), windows.first()) {
+            if PluginApp::of(&b.process).is_some() {
+                if let (Some(open), Some(main)) = (self.capture.documents(&b.process), windows.first()) {
                     if !open.docs.is_empty() {
                         for d in &open.docs {
-                            // 浮动的文档窗口标题就是这张画；找不到（选项卡模式）就用主窗口
+                            // 浮动的文档窗口标题就是这张画；找不到（选项卡模式、Krita 的主窗口）就用主窗口
                             let w = windows
                                 .iter()
-                                .find(|w| identify(&w.process, w.handle, &w.title).is_some() && same_document(&ps_document_name(&w.title), &d.name))
+                                .find(|w| {
+                                    identify(&w.process, w.handle, &w.title)
+                                        .is_some_and(|g| same_document(&title_document_name(&w.process, &w.title, &g), &d.name))
+                                })
                                 .unwrap_or(main);
                             out.push(WindowInfo {
                                 handle: w.handle,
@@ -956,6 +968,15 @@ fn match_open_document(open: &OpenDocuments, name: &str) -> Option<u64> {
     match (m.next(), m.next()) {
         (Some(d), None) => d.id,
         _ => None,
+    }
+}
+
+/// 窗口标题里的文档名：PS 取 ` @ ` 前面的完整文件名，别的软件用认作品时认出的名字。
+fn title_document_name(process: &str, title: &str, g: &ArtworkGuess) -> String {
+    if is_photoshop(process) {
+        ps_document_name(title)
+    } else {
+        g.name.clone()
     }
 }
 

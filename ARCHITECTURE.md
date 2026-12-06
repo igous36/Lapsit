@@ -5,7 +5,7 @@
 
 ## 整体
 
-Cargo 工作区，三个 crate，加上桌面应用和 PS 插件：
+Cargo 工作区，三个 crate，加上桌面应用、PS 插件和 Krita 插件：
 
 ```
 crates/
@@ -16,6 +16,7 @@ app/                 Lapsit 桌面应用（Tauri 2 + 原生 TypeScript，和 Pee
   src/               界面：录制、作品库、作品详情和导出、设置
   src-tauri/         后端，单独的 Cargo 工作区（不在根工作区里），依赖 lapsit-core
 ps-plugin/           Photoshop UXP 插件：直接读画布，发给录制服务
+krita-plugin/        Krita Python 插件：直接读画布，发给录制服务
 ```
 
 ### 桌面应用
@@ -147,6 +148,48 @@ manifest 的网络权限写的是 `"domains": "all"`：写成 `ws://127.0.0.1:47
 插件的逻辑在 `lapsit.js`，不直接碰 PS 接口（从 `index.js` 传进来），所以能在 Node 里测：`ps-plugin/test/lapsit.test.js` 用假时钟测限流、
 兜底、重试和重连；`crates/lapsit-recorder/tests/plugin_js.rs` 在 Node 里跑真的 `lapsit.js` 连真的录制服务。
 
+## Krita 插件来源
+
+窗口捕获录 Krita 时，画面跟着缩放、旋转、翻转视图跳。Krita 插件（`krita-plugin/`，Python，Krita 5 的 PyQt5 和 Krita 6 的 PyQt6 都能跑）
+和 PS 插件一样直接读文档的合成图，发给录制服务，协议和 PS 插件相同（见 `plugin.rs` 开头），只是端口不同：
+
+```
+Krita 里松开鼠标、抬笔、松开按键（QApplication 上的事件过滤器，只看类型不拦截）
+  │ 落笔、撤销、菜单命令、图层面板里的操作都会有；画面没变的帧由变化门丢掉
+  │ core.py：从这一轮第一次输入算起等 300ms，两次之间至少隔 gate.min_interval_ms，一直在画也按这个间隔取；
+  │   最后一次输入后 3 秒再读一次（滤镜、变换这类点了之后要算一会儿的操作）；换了当前文档、开始录、恢复时马上读
+  ▼
+Document.projection()（所有可见图层合起来，sRGB 8 位）→ 平滑缩到长边不超过 plugin.max_edge
+  │ 画布长边超过 max_edge 两倍时先用 Document.thumbnail() 缩一次，免得整张读进内存
+  │ 一条 JSON + 一条二进制（RGBA）。ws.py 是只用标准库的 WebSocket 客户端（Krita 自带的 Python 不一定有 QtWebSockets），
+  │ 掩码用全 0，几十 MB 的画面不用在 Python 里逐字节异或
+  ▼
+录制服务 plugin.rs：ws://127.0.0.1:47811（`plugin.krita_port`），Krita 自己的 PluginHub，和 PS 的互不顶替
+```
+
+`WithPlugin` 里每个软件一个 `PluginHub`，按进程名挑：录 krita.exe 时 Krita 插件连着就用它（来源 `krita-plugin`），
+不连着用窗口捕获，中途连上、断开的处理和 PS 一样。
+
+插件逻辑在 `core.py`，不碰 Krita 和 Qt（接口从 `extension.py` 传进来），在普通 Python 里测：`krita-plugin/test/test_core.py`
+用假时钟测节奏、协议、拉起和重连；`crates/lapsit-recorder/tests/plugin_krita.rs` 用 Python 跑真的 `core.py` 和 `ws.py` 连真的录制服务。
+
+文档 ID 用根节点的 UUID（取前 52 位，JSON 里不丢精度），文档开着期间不变。文档名是文件名（`cat.kra`），和窗口标题里认出的一样；
+Krita 标题里文件名后面带着图像占用的内存（`cat.kra (3.5 MiB) * - Krita`），认作品时去掉，画着画着变了也还是同一张。
+没保存的画标题里只有“[未保存]”（跟着界面语言），插件里叫“未保存画布 N”：服务这边插件连着时直接用插件报的当前文档（带 ID），
+插件没连上时定下的“[未保存]”两边都照收（Krita 只有一个主窗口，插件只取当前激活的画）。
+
+插件随 Krita 拉起录制服务：连不上时用录制服务上次告诉它的位置（存在 Krita 的设置里），没有就用安装时写的 `recorder.json`，
+以分离进程启动，Krita 关了它照常运行，之后按 `exit_after_idle_secs` 自己退出。“设置 → 面板 → Lapsit 延时录制”显示连接和录制状态，
+未连接时有“启动录制服务”按钮。
+
+安装（应用“设置 → Krita 插件”，`app/src-tauri/src/krita.rs`）：复制到 `%APPDATA%\krita\pykrita`，写 `recorder.json`，
+在 `%LOCALAPPDATA%\kritarc` 的 `[python]` 里写 `enable_lapsit=true`（原文件备份成 `kritarc.lapsit.bak`）。不需要管理员权限。
+Krita 退出时会把设置写回 kritarc，所以 Krita 开着时不装，提示先关掉。启动时检测到 Krita 而插件没装（或旧了）会提示一次。
+
+参考：Krita 自带的录制面板（`plugins/dockers/recorder`，LGPL-2.1）也是录画布合成图、画布有改动后按间隔取；它用的 `sigImageUpdated`
+Python 拿不到，所以按输入事件触发。按松开鼠标、抬笔判断“画了一笔”的办法参考 [blender-krita-link](https://github.com/heisenshark/blender-krita-link-plugin)（GPL-3.0）。
+两者的代码都没有直接用。
+
 ## 认作品
 
 `core/artwork.rs` 从窗口标题认出是哪张画：先找像文件名的片段（.psd、.kra、.clip、.sai2……），再按各软件的标题格式猜
@@ -263,5 +306,8 @@ Lapsit 比 Peekit 多一步：安装包里有 `lapsit-recorder.exe`，录制服�
 - `crates/lapsit-recorder/tests/plugin.rs`：测试里用 WebSocket 客户端扮演插件，走一遍插件先连上再开录、存画布帧、暂停时通知插件停、
   插件断开退回窗口捕获、重连换回插件、网页来源被拒，以及切到别的画布（别的文档）时插件发来的帧被丢掉。
   `plugin_js.rs` 用 Node 跑真的插件代码连录制服务（没有 Node 22+ 时跳过）。
+- `crates/lapsit-recorder/tests/plugin_krita.rs`：用 Python 跑真的 Krita 插件代码（`core.py`、`ws.py`）连录制服务，PS 和 Krita 两个端口同时开着，
+  走一遍插件取代窗口捕获、上报文档、断开退回窗口捕获，以及没保存的画（没有 Python 3 时跳过）。
+  `krita-plugin/test/test_core.py` 是插件逻辑的单测。
 - Windows 专有代码（`capture.rs`、`platform.rs` 的 Windows 部分）只能在 Windows 上跑；CI 在 windows-latest 上编译并跑全部测试，
   真实捕获要在装了绘画软件的机器上手动试（见 README）。

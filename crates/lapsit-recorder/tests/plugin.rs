@@ -107,7 +107,7 @@ fn plugin_records_only_selected_documents() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     hub.serve_on(listener, Wire { min_interval_ms: 60, max_edge: 2560 }).unwrap();
-    let capture = WithPlugin { hub: hub.clone(), fallback: world.clone() };
+    let capture = WithPlugin { hubs: vec![hub.clone()], fallback: world.clone() };
     // 标题稳定时间给长一点，好在稳定的这一秒里往插件发帧
     let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 1000 };
     let (svc, handle) = Service::new(cfg, opts, store.clone(), world.clone(), capture);
@@ -228,7 +228,7 @@ fn plugin_source_takes_over_and_falls_back() {
     let port = listener.local_addr().unwrap().port();
     hub.serve_on(listener, Wire { min_interval_ms: 60, max_edge: 2560 }).unwrap();
 
-    let capture = WithPlugin { hub: hub.clone(), fallback: world.clone() };
+    let capture = WithPlugin { hubs: vec![hub.clone()], fallback: world.clone() };
     let opts = ServiceOptions { tick_ms: 15, auto_start_every_ms: 30, checkpoint_every_ms: 100, title_settle_ms: 300 };
     let (svc, handle) = Service::new(cfg, opts, store.clone(), world.clone(), capture);
     let name = format!("lapsit-test-plugin-{}.sock", std::process::id());

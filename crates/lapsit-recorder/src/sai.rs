@@ -524,8 +524,8 @@ impl<O: Opener + 'static, C: CaptureBackend> CaptureBackend for WithSai<O, C> {
         self.inner.set_document(document);
     }
 
-    fn documents(&self) -> Option<OpenDocuments> {
-        self.inner.documents()
+    fn documents(&self, process: &str) -> Option<OpenDocuments> {
+        self.inner.documents(process)
     }
 }
 

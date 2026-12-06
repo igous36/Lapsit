@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+ServiceTypes=Krita/PythonPlugin
+X-KDE-Library=lapsit
+X-Python-2-Compatible=false
+X-Krita-Manual=Manual.html
+Name=Lapsit Timelapse
+Name[zh_CN]=Lapsit 延时录制
+Comment=Sends the merged canvas to the Lapsit recorder for timelapse recording.
+Comment[zh_CN]=把画布合成图发给 Lapsit 录制服务，录制不受缩放、旋转、翻转视图影响的延时视频。

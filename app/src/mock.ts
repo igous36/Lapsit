@@ -7,7 +7,7 @@ import type { ArtworkDetail, ArtworkSummary, Config, DocRef, ExportRequest, Fram
 import type { UpdateHandle } from './updater';
 
 const q = new URLSearchParams(location.search);
-const mockPrefs: { exportDir: string | null; [k: string]: unknown } = { ffmpegPath: null, closeToTray: false, autoUpdate: true, exportDir: null, pluginPromptDismissed: null, alwaysOnTop: false, darkHint: false };
+const mockPrefs: { exportDir: string | null; [k: string]: unknown } = { ffmpegPath: null, closeToTray: false, autoUpdate: true, exportDir: null, pluginPromptDismissed: null, kritaPromptDismissed: null, alwaysOnTop: false, darkHint: false };
 const stateParam = q.get('state') ?? 'recording';
 const empty = q.has('empty');
 const HOUR = 3_600_000;
@@ -307,6 +307,20 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
         installedVersion: q.get('ps') === 'new' ? null : q.get('ps') === 'old' ? '0.2.0' : '0.2.1',
         photoshop: ['Adobe Photoshop 2025'],
       });
+    case 'krita_plugin_status':
+      // ?krita=new 没装插件、?krita=old 插件版本旧：启动时会弹安装提示
+      return r({
+        available: true,
+        installed: q.get('krita') === 'new' ? 'none' : q.get('krita') === 'old' ? 'outdated' : 'current',
+        version: '0.1.0',
+        installedVersion: q.get('krita') === 'new' ? null : q.get('krita') === 'old' ? '0.0.9' : '0.1.0',
+        enabled: q.get('krita') !== 'new',
+        krita: true,
+        running: q.get('krita') === 'running',
+      });
+    case 'krita_plugin_install':
+      if (q.get('krita') === 'running') throw 'Krita 正在运行，请先关闭 Krita 再安装';
+      return r(undefined);
     case 'recorder_call': {
       const req = args.req as Request;
       // 多开文档窗口时，主窗口会让用户选录哪个
