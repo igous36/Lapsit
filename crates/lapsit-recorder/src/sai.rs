@@ -167,7 +167,7 @@ fn read_wide<M: Memory + ?Sized>(m: &M, addr: u64, chars: usize) -> Option<Strin
     if !m.read(addr, &mut b) {
         return None;
     }
-    let units: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0).collect();
+    let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)).take_while(|&u| u != 0).collect();
     Some(String::from_utf16_lossy(&units))
 }
 
@@ -404,7 +404,7 @@ impl<M: Memory> Reader<M> {
 
 /// SAI 的显示缓存是已经合成好的画面（art-timelapse 也直接丢掉 alpha），alpha 一律当不透明。
 fn opaque(bgra: &mut [u8]) {
-    for px in bgra.chunks_exact_mut(4) {
+    for px in bgra.as_chunks_mut::<4>().0 {
         px[3] = 255;
     }
 }
