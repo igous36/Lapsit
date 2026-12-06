@@ -1248,6 +1248,18 @@ h2 {
   background: var(--color-surface);
 }
 
+/* 读到了软件自己的图标：不要底色，图标本身就是方块 */
+.app-row__icon.has-image,
+.app-row:hover .app-row__icon.has-image {
+  background: none;
+}
+
+.app-row__icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 .app-row__text {
   flex: 1;
   min-width: 0;

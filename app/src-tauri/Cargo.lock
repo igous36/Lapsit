@@ -2116,6 +2116,7 @@ dependencies = [
  "futures-util",
  "lapsit-core",
  "lapsit-recorder",
+ "png",
  "reqwest",
  "serde",
  "serde_json",
@@ -2127,6 +2128,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tempfile",
+ "windows",
  "zip",
 ]
 

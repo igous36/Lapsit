@@ -3,6 +3,7 @@
 //! 录制本身在独立的后台进程 `lapsit-recorder` 里（随应用安装），应用关掉不影响录制，也不用一直开着。
 //! 应用负责：显示录制状态并控制它、浏览和整理作品、导出视频、改设置、按需下载 ffmpeg、装 PS 插件。
 
+mod app_icons;
 mod artikit;
 mod assets;
 mod export;
@@ -101,6 +102,7 @@ pub fn run() {
             ffmpeg_setup::ffmpeg_info,
             ffmpeg_setup::ffmpeg_set_path,
             ffmpeg_setup::ffmpeg_download,
+            app_icons::app_icon,
             settings::config_get,
             settings::config_set,
             settings::store_move,
