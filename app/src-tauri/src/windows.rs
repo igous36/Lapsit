@@ -6,6 +6,8 @@
 
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
+static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct Spec {
     label: String,
     title: String,
@@ -31,6 +33,8 @@ fn spec(kind: &str, arg: &str) -> Result<Spec, String> {
 #[tauri::command]
 pub async fn open_window(app: AppHandle, kind: String, arg: Option<String>, section: Option<String>) -> Result<(), String> {
     let s = spec(&kind, arg.as_deref().unwrap_or(""))?;
+    // 查有没有和新建要一起做：建一个 WebView2 窗口要近一秒，这期间再点一次会两边都看到“还没有”，各建一个
+    let _guard = OPENING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(w) = app.get_webview_window(&s.label) {
         let _ = w.unminimize();
         let _ = w.show();
