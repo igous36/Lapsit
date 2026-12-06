@@ -75,7 +75,16 @@ fn icon_png(process: &str) -> Option<Vec<u8>> {
             }
         }
     }
-    std::fs::read(&cache).ok()
+    if let Ok(png) = std::fs::read(&cache) {
+        return Some(png);
+    }
+    // exe 里没有图标资源（SAI2 运行起来才给窗口挂图标）：软件开着时从它的窗口上取，存一份
+    let png = win::window_icon_png(process)?;
+    if let Some(dir) = cache.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = crate::paths::write_atomic(&cache, &png);
+    Some(png)
 }
 
 fn mtime(p: &Path) -> Option<std::time::SystemTime> {
@@ -162,8 +171,10 @@ fn file_name_is(p: &Path, process: &str) -> bool {
 #[cfg(windows)]
 mod win {
     use super::{encode_png, exe_candidates, exe_of_value_name, file_name_is, icon_path_of};
+    use ::windows::core::BOOL;
     use ::windows::core::{HSTRING, PCWSTR, PWSTR};
     use ::windows::Win32::Foundation::{CloseHandle, ERROR_MORE_DATA, ERROR_SUCCESS};
+    use ::windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use ::windows::Win32::Graphics::Gdi::{
         DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO,
         BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
@@ -181,7 +192,11 @@ mod win {
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use ::windows::Win32::UI::Shell::SHDefExtractIconW;
-    use ::windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
+    use ::windows::Win32::UI::WindowsAndMessaging::{
+        DestroyIcon, EnumWindows, GetClassLongPtrW, GetIconInfo, GetWindow,
+        GetWindowThreadProcessId, IsWindowVisible, SendMessageTimeoutW, GCLP_HICON, GCLP_HICONSM,
+        GW_OWNER, HICON, ICONINFO, ICON_BIG, ICON_SMALL, ICON_SMALL2, SMTO_ABORTIFHUNG, WM_GETICON,
+    };
     use std::path::{Path, PathBuf};
 
     pub fn find_exe(process: &str) -> Option<PathBuf> {
@@ -421,6 +436,102 @@ mod win {
         }
     }
 
+    /// 正在运行的同名进程的进程号
+    fn pids(process: &str) -> Vec<u32> {
+        let mut out = Vec::new();
+        unsafe {
+            let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+                return out;
+            };
+            let mut e = PROCESSENTRY32W {
+                dwSize: size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut ok = Process32FirstW(snap, &mut e).is_ok();
+            while ok {
+                let len = e
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(e.szExeFile.len());
+                if String::from_utf16_lossy(&e.szExeFile[..len]).eq_ignore_ascii_case(process) {
+                    out.push(e.th32ProcessID);
+                }
+                ok = Process32NextW(snap, &mut e).is_ok();
+            }
+            let _ = CloseHandle(snap);
+        }
+        out
+    }
+
+    /// 软件开着时，从它的主窗口（可见、没有所有者的顶层窗口）上取图标：exe 里没有图标资源的软件只能这样拿
+    pub fn window_icon_png(process: &str) -> Option<Vec<u8>> {
+        let pids = pids(process);
+        if pids.is_empty() {
+            return None;
+        }
+        struct Search {
+            pids: Vec<u32>,
+            found: Vec<HWND>,
+        }
+        unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let s = unsafe { &mut *(lparam.0 as *mut Search) };
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+            let owned = unsafe { GetWindow(hwnd, GW_OWNER) }.is_ok_and(|o| !o.is_invalid());
+            if s.pids.contains(&pid) && unsafe { IsWindowVisible(hwnd) }.as_bool() && !owned {
+                s.found.push(hwnd);
+            }
+            true.into()
+        }
+        let mut search = Search {
+            pids,
+            found: Vec::new(),
+        };
+        unsafe {
+            let _ = EnumWindows(Some(each), LPARAM(&mut search as *mut Search as isize));
+            for hwnd in search.found {
+                let icon = window_icon(hwnd);
+                if let Some(icon) = icon {
+                    // 窗口的图标归对方进程，不 DestroyIcon
+                    if let Some(png) =
+                        icon_rgba(icon).and_then(|(rgba, w, h)| encode_png(&rgba, w, h))
+                    {
+                        return Some(png);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    unsafe fn window_icon(hwnd: HWND) -> Option<HICON> {
+        for kind in [ICON_BIG, ICON_SMALL2, ICON_SMALL] {
+            let mut r = 0usize;
+            let ok = unsafe {
+                SendMessageTimeoutW(
+                    hwnd,
+                    WM_GETICON,
+                    WPARAM(kind as usize),
+                    LPARAM(0),
+                    SMTO_ABORTIFHUNG,
+                    200,
+                    Some(&mut r),
+                )
+            };
+            if ok.0 != 0 && r != 0 {
+                return Some(HICON(r as *mut _));
+            }
+        }
+        for idx in [GCLP_HICON, GCLP_HICONSM] {
+            let h = unsafe { GetClassLongPtrW(hwnd, idx) };
+            if h != 0 {
+                return Some(HICON(h as *mut _));
+            }
+        }
+        None
+    }
+
     unsafe fn icon_rgba(icon: HICON) -> Option<(Vec<u8>, u32, u32)> {
         let mut info = ICONINFO::default();
         GetIconInfo(icon, &mut info).ok()?;
@@ -506,6 +617,9 @@ mod win {
         None
     }
     pub fn extract_png(_exe: &Path, _px: u32) -> Option<Vec<u8>> {
+        None
+    }
+    pub fn window_icon_png(_process: &str) -> Option<Vec<u8>> {
         None
     }
 }
