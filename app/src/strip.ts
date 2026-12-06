@@ -175,7 +175,9 @@ export class Strip {
     }
     this.works.hidden = p !== 'works';
     this.apps.root.hidden = p !== 'apps';
-    this.searchRow.hidden = p !== 'works';
+    // 搜索框不直接 hidden：收起有过渡，白卡平滑上移（样式在 .search.is-collapsed）
+    this.searchRow.classList.toggle('is-collapsed', p !== 'works');
+    this.searchRow.inert = p !== 'works';
     if (p === 'apps') void this.apps.load();
   }
 
