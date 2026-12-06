@@ -479,7 +479,7 @@ h2 {
   background: var(--color-chip);
 }
 
-.chip--removable span {
+.chip--removable svg {
   color: var(--color-text-secondary);
 }
 
