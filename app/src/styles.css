@@ -1738,6 +1738,12 @@ h2 {
   padding: 10px 32px 32px;
 }
 
+/* 标题栏的手写字标和下面的内容左边对齐 */
+.win--settings .winbar {
+  height: 52px;
+  padding-left: 32px;
+}
+
 .settings__head h1 {
   margin: 0;
   font-size: 22px;
