@@ -38,7 +38,11 @@ PORT = 47811
 SETTINGS_GROUP = "lapsit"
 
 # 松开鼠标、抬笔、松开按键：落笔、撤销、菜单命令、图层面板里的操作都会有一个
-_INPUT_EVENTS = {int(_Ev.MouseButtonRelease), int(_Ev.TabletRelease), int(_Ev.KeyRelease)}
+_RELEASE_EVENTS = frozenset((int(_Ev.MouseButtonRelease), int(_Ev.TabletRelease), int(_Ev.KeyRelease)))
+_PRESS_EVENTS = frozenset((int(_Ev.MouseButtonPress), int(_Ev.TabletPress)))
+_POINTER_RELEASE = frozenset((int(_Ev.MouseButtonRelease), int(_Ev.TabletRelease)))
+# 按下后这么久还没收到松开（事件丢了），就当已经松开
+_STUCK_MS = 30000
 
 # 进程里只有一个 Lapsit，面板通过它显示状态
 _instance = {"lapsit": None, "status": {}, "listeners": []}
@@ -89,20 +93,20 @@ def list_docs():
     return {"active": a["id"] if a else None, "docs": docs}
 
 
-def grab(max_edge):
-    """当前文档的合成图（所有可见图层合起来，不含界面），sRGB 8 位 RGBA，长边不超过 max_edge。"""
+def snapshot():
+    """当前文档的合成图（所有可见图层合起来，不含界面）。在主线程里调，只做从 Krita 取图这一步。"""
     doc = Krita.instance().activeDocument()
     if doc is None:
         raise RuntimeError("没有打开的文档")
-    w, h = doc.width(), doc.height()
-    tw, th = fit_size(w, h, max_edge)
-    if max(w, h) > 2 * max_edge:
-        # 很大的画布先让 Krita 缩一次，免得整张读进内存（8K 画布整张就是 256 MB）
-        img = doc.thumbnail(min(w, tw * 2), min(h, th * 2))
-    else:
-        img = doc.projection(0, 0, w, h)
+    img = doc.projection(0, 0, doc.width(), doc.height())
     if img is None or img.isNull():
         raise RuntimeError("未能读取画布")
+    return img
+
+
+def encode(img, max_edge):
+    """在后台线程里：平滑缩到长边不超过 max_edge，转成 sRGB 8 位 RGBA 字节。"""
+    tw, th = fit_size(img.width(), img.height(), max_edge)
     if (img.width(), img.height()) != (tw, th):
         img = img.scaled(tw, th, _KEEP, _SMOOTH)
     img = img.convertToFormat(_RGBA)
@@ -113,6 +117,10 @@ def grab(max_edge):
     if stride != tw * 4:
         data = b"".join(data[y * stride : y * stride + tw * 4] for y in range(th))
     return tw, th, 4, data
+
+
+def grab(max_edge):
+    return encode(snapshot(), max_edge)
 
 
 # ---- 录制服务的位置 ----
@@ -162,16 +170,30 @@ def _on_status(s):
 
 
 class _InputFilter(QObject):
-    """整个 Krita 里的松开鼠标、抬笔、松开按键。只看事件类型，不拦截。"""
+    """整个 Krita 里的按下、松开鼠标，落笔、抬笔，松开按键。只看事件类型，不拦截。"""
 
     def __init__(self, lapsit):
         super().__init__()
         self.lapsit = lapsit
+        self.down_since = None
 
     def eventFilter(self, obj, event):
-        if int(event.type()) in _INPUT_EVENTS:
+        t = int(event.type())
+        if t in _PRESS_EVENTS:
+            self.down_since = _now()
+        elif t in _RELEASE_EVENTS:
+            if t in _POINTER_RELEASE:
+                self.down_since = None
             self.lapsit.on_input()
         return False
+
+    def pointer_down(self):
+        if self.down_since is None:
+            return False
+        if _now() - self.down_since > _STUCK_MS:
+            self.down_since = None
+            return False
+        return True
 
 
 class LapsitExtension(Extension):
@@ -188,7 +210,9 @@ class LapsitExtension(Extension):
                 "now": _now,
                 "active_doc": active_doc,
                 "list_docs": list_docs,
-                "grab": grab,
+                "snapshot": snapshot,
+                "encode": encode,
+                "pointer_down": lambda: self.filter.pointer_down(),
                 "app_version": app.version(),
                 "plugin_version": PLUGIN_VERSION,
                 "launch_recorder": launch_recorder,

@@ -34,14 +34,16 @@ lap = Lapsit(
         "now": lambda: int(time.monotonic() * 1000),
         "active_doc": lambda: dict(doc),
         "list_docs": lambda: {"active": doc["id"], "docs": [dict(doc)]},
-        "grab": grab,
+        # 和 Krita 里一样：主线程只取快照，缩放和发送在后台线程
+        "snapshot": lambda: strokes["n"],
+        "encode": lambda n, max_edge: grab(max_edge),
         "app_version": "test",
         "plugin_version": "0.1.0",
         "on_status": lambda s: print(s, flush=True),
     }
 )
 
-# 连上并开始录以后，每 150ms 画一笔，共 20 笔
+# 连上并开始录以后，每 0.9 秒画一笔（停笔够久插件才读画布），共 20 笔
 deadline = time.monotonic() + 20
 next_stroke = 0.0
 while time.monotonic() < deadline:
@@ -50,5 +52,5 @@ while time.monotonic() < deadline:
     if lap.capturing and strokes["n"] < 20 and time.monotonic() >= next_stroke:
         strokes["n"] += 1
         lap.on_input()
-        next_stroke = time.monotonic() + 0.15
+        next_stroke = time.monotonic() + 0.9
     time.sleep(0.02)

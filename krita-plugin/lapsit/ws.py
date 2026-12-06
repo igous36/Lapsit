@@ -148,6 +148,16 @@ class WsClient:
     def send_binary(self, data):
         self._send(OP_BIN, data)
 
+    def send_frame(self, header_text, data):
+        """帧头和像素连着发，中间不会插进别的消息。"""
+        with self._lock:
+            if self._closed:
+                raise WsError("连接已关闭")
+            head = header_text.encode("utf-8")
+            self._sock.sendall(_frame_header(OP_TEXT, len(head)) + head)
+            self._sock.sendall(_frame_header(OP_BIN, len(data)))
+            self._sock.sendall(data)
+
     def close(self):
         with self._lock:
             if self._closed:
