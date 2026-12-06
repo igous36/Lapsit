@@ -240,6 +240,9 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
       return r(status());
     case 'library_list':
       return r(arts.map(summary));
+    case 'apps_installed':
+      // 假装这台电脑没装 SAI2 和 Krita（SAI2 有录过的作品，照样列出）
+      return r((args.processes as string[]).map((p) => !['sai2.exe', 'krita.exe'].includes(p.toLowerCase())));
     case 'artwork_detail':
       return r(detail(String(args.id)));
     case 'export_estimate': {

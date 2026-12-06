@@ -27,7 +27,9 @@ fn strip_verbatim(p: &Path) -> PathBuf {
 
 /// 把帧仓库目录加进访问范围（同一个目录只加一次）
 pub fn allow_store(app: &AppHandle, dir: &Path) {
-    let Some(st) = app.try_state::<Allowed>() else { return };
+    let Some(st) = app.try_state::<Allowed>() else {
+        return;
+    };
     if !st.0.lock().expect("锁").insert(dir.to_path_buf()) {
         return;
     }

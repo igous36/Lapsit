@@ -48,7 +48,9 @@ pub fn on_startup() {
 pub async fn update_prepare(state: tauri::State<'_, export::ExportState>) -> Result<(), String> {
     export::cancel(&state);
     tauri::async_runtime::spawn_blocking(|| {
-        let marker = Marker { relaunch: recorder::is_running() };
+        let marker = Marker {
+            relaunch: recorder::is_running(),
+        };
         let bytes = serde_json::to_vec(&marker).map_err(|e| e.to_string())?;
         paths::write_atomic(&marker_path(), &bytes).map_err(|e| format!("写更新标记失败：{e}"))?;
         if let Err(e) = recorder::shutdown_and_wait() {
@@ -64,7 +66,9 @@ pub async fn update_prepare(state: tauri::State<'_, export::ExportState>) -> Res
 /// 安装程序没起来（下载后安装失败）：撤掉标记，恢复录制服务
 #[tauri::command]
 pub async fn update_abort() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(finish).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(finish)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// 更新自测（发版前用）：LAPSIT_UPDATE_PROBE=check 只检查；=download 检查并下载、验签，不安装；

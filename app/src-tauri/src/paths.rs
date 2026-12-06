@@ -27,7 +27,9 @@ pub fn open_store() -> Result<Option<lapsit_core::store::Store>, String> {
     if !dir.join("artworks").is_dir() {
         return Ok(None);
     }
-    lapsit_core::store::Store::open_read_only(dir).map(Some).map_err(|e| e.to_string())
+    lapsit_core::store::Store::open_read_only(dir)
+        .map(Some)
+        .map_err(|e| e.to_string())
 }
 
 /// 应用下载的 ffmpeg 放这里（命令行 `lapsit export` 也会找这个位置）
@@ -36,7 +38,11 @@ pub fn ffmpeg_dir() -> PathBuf {
 }
 
 fn exe_name(stem: &str) -> String {
-    if cfg!(windows) { format!("{stem}.exe") } else { stem.to_string() }
+    if cfg!(windows) {
+        format!("{stem}.exe")
+    } else {
+        stem.to_string()
+    }
 }
 
 /// 录制服务的 exe：安装版和 Lapsit 放在一起；开发时在仓库的 target 目录里
@@ -64,9 +70,14 @@ pub fn recorder_exe() -> Option<PathBuf> {
 
 /// 原子写：先写临时文件再改名
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let dir = path.parent().ok_or_else(|| std::io::Error::other("路径没有上级目录"))?;
+    let dir = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("路径没有上级目录"))?;
     std::fs::create_dir_all(dir)?;
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path).inspect_err(|_| {
