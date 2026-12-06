@@ -58,7 +58,7 @@ async function main(): Promise<void> {
 
   if (kind.kind === 'settings') {
     const view = new SettingsView();
-    app.append(el('div', { class: 'win' }, [winbar('设置', { maximize: true }), el('main', { class: 'win__body' }, [view.root])]));
+    app.append(el('div', { class: 'win win--settings' }, [winbar('Lapsit', { maximize: true }), el('main', { class: 'win__body' }, [view.root])]));
     view.show();
     const sec = takeSettingsSection();
     if (sec) view.scrollTo(sec);

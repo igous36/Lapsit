@@ -16,6 +16,41 @@ import { installKritaPlugin, installPlugin, kritaPluginError, onPluginChange, pl
 
 declare const __APP_VERSION__: string;
 
+type TabId = 'record' | 'storage' | 'plugins' | 'export' | 'general';
+
+/** 标签页：每页一句说明，下面是若干分区 */
+const TABS: { id: TabId; label: string; desc: string; sections: [string, string][] }[] = [
+  {
+    id: 'record',
+    label: '录制',
+    desc: '录制服务为独立后台进程，负责画面捕获与帧存储。关闭 Lapsit 不影响录制。',
+    sections: [
+      ['service', '录制服务'],
+      ['pause', '自动暂停'],
+    ],
+  },
+  { id: 'storage', label: '存储', desc: '帧仓库位置、存帧间隔与画质。', sections: [['storage', '帧仓库与画质']] },
+  {
+    id: 'plugins',
+    label: '插件',
+    desc: '插件直接读取画布合成图像，不含界面元素，不受视图缩放、平移与旋转影响。',
+    sections: [
+      ['plugin', 'Photoshop'],
+      ['krita', 'Krita'],
+    ],
+  },
+  { id: 'export', label: '导出', desc: '导出视频的默认位置与编码组件。', sections: [['ffmpeg', '导出位置与编码']] },
+  {
+    id: 'general',
+    label: '常规',
+    desc: '外观、窗口行为与版本更新。',
+    sections: [
+      ['general', '外观与窗口'],
+      ['update', '更新'],
+    ],
+  },
+];
+
 export class SettingsView implements View {
   readonly root = el('section', { class: 'view view--settings', 'aria-label': '设置' });
   private body = el('div', { class: 'settings' });
@@ -120,12 +155,16 @@ export class SettingsView implements View {
 
   /** 滚到某个分区（主窗口里点“更新”、插件提示等跳过来） */
   scrollTo(id: string): void {
-    const sec = document.getElementById(`s-${id}`);
-    if (!sec) {
+    if (!this.v) {
       this.pendingSection = id;
       return;
     }
-    sec.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    const tab = TABS.find((t) => t.sections.some(([s]) => s === id));
+    if (tab && tab.id !== this.tab) {
+      this.tab = tab.id;
+      this.render();
+    }
+    document.getElementById(`s-${id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
 
   private showRestartBar(): void {
@@ -140,13 +179,13 @@ export class SettingsView implements View {
   }
 
   private sections = new Map<string, HTMLElement>();
+  private tab: TabId = 'record';
+  private tabBtns = new Map<TabId, HTMLButtonElement>();
 
-  private section(id: string, title: string, desc?: string): HTMLElement {
-    const body = el('div', { class: 'section__body' });
-    const sec = el('section', { class: 'card section', id: `s-${id}` }, [
-      el('div', { class: 'section__head' }, [el('h2', {}, [title]), desc ? el('p', { class: 'section__desc' }, [desc]) : null]),
-      body,
-    ]);
+  /** 一个分区：表头一样的细行（分区名），下面是设置项 */
+  private section(id: string, title: string): HTMLElement {
+    const body = el('div', { class: 'set-list__body' });
+    const sec = el('section', { class: 'set-list', id: `s-${id}` }, [el('div', { class: 'set-list__head' }, [el('h2', {}, [title])]), body]);
     this.sections.set(id, body);
     return sec;
   }
@@ -154,20 +193,30 @@ export class SettingsView implements View {
   private row(label: string, control: Node | null, hint?: string): HTMLElement {
     return el('div', { class: 'set-row' }, [
       el('div', { class: 'set-row__text' }, [el('div', { class: 'set-row__label' }, [label]), hint ? el('div', { class: 'set-row__hint' }, [hint]) : null]),
-      control ? el('div', { class: 'set-row__control' }, [control]) : null,
+      el('div', { class: 'set-row__control' }, control ? [control] : []),
     ]);
   }
 
+  /** 只读的值：等宽小标签 */
+  private value(text: string): HTMLElement {
+    return el('span', { class: 'value-chip mono' }, [text]);
+  }
+
   private render(): void {
+    this.sections.clear();
+    this.tabBtns.clear();
+    const tabs = el('div', { class: 'tabs', role: 'tablist', 'aria-label': '设置分类' });
+    for (const t of TABS) {
+      const b = el('button', { type: 'button', class: 'tab', role: 'tab', 'aria-selected': String(t.id === this.tab) }, [t.label]);
+      b.addEventListener('click', () => this.selectTab(t.id));
+      this.tabBtns.set(t.id, b);
+      tabs.append(b);
+    }
+    const tab = TABS.find((t) => t.id === this.tab)!;
     this.body.replaceChildren(
-      this.section('service', '录制服务', '独立后台进程，负责画面捕获与帧存储。关闭 Lapsit 不影响录制。'),
-      this.section('pause', '自动暂停', '仅记录有效绘制时间，暂停时段不计入活跃时长。'),
-      this.section('storage', '帧仓库与画质'),
-      this.section('plugin', 'Photoshop 插件', '直接读取画布合成图像，不含界面元素，不受缩放与平移影响。'),
-      this.section('krita', 'Krita 插件', '直接读取画布合成图像，不含界面元素，不受缩放、旋转与翻转视图影响。'),
-      this.section('ffmpeg', '导出', '导出视频的默认位置与编码组件。'),
-      this.section('update', '更新'),
-      this.section('general', '常规'),
+      el('header', { class: 'settings__head' }, [el('h1', {}, ['设置']), el('p', {}, [tab.desc])]),
+      tabs,
+      el('div', { class: 'settings__panel', role: 'tabpanel' }, tab.sections.map(([id, title]) => this.section(id, title))),
     );
     for (const id of this.sections.keys()) this.renderSection(id);
     if (this.pendingSection) {
@@ -175,6 +224,13 @@ export class SettingsView implements View {
       this.pendingSection = null;
       requestAnimationFrame(() => this.scrollTo(id));
     }
+  }
+
+  private selectTab(id: TabId): void {
+    if (id === this.tab) return;
+    this.tab = id;
+    this.render();
+    this.root.scrollTop = 0;
   }
 
   private renderSection(id: string): void {
@@ -310,7 +366,7 @@ export class SettingsView implements View {
     };
     renderChips();
     return [
-      this.row('无输入暂停', idle, '超过设定时长无键盘、鼠标或数位板输入时自动暂停。'),
+      this.row('无输入暂停', idle, '超过设定时长无键盘、鼠标或数位板输入时自动暂停。暂停时段不计入活跃时长。'),
       this.row(
         '绘画软件不在前台时暂停',
         toggle(a.pause_when_unfocused, (v) => {
@@ -430,7 +486,7 @@ export class SettingsView implements View {
     const rows = [
       this.row('插件', actions, `${st}。要求 Photoshop 2023（24.2）及以上版本。安装需要管理员权限，重启 Photoshop 后生效。插件随 Photoshop 启动录制服务。`),
     ];
-    if (p) rows.push(this.row('本机 Photoshop', null, p.photoshop.length ? p.photoshop.join('、') : '未检测到受支持的 Photoshop'));
+    if (p) rows.push(this.row('本机 Photoshop', this.value(p.photoshop.length ? p.photoshop.join('、') : '未检测到')));
     const err = pluginError();
     if (err) {
       // 装不上时给手动安装的路：打开插件文件夹，用管理员 PowerShell 运行里面的 install-sideload.ps1
@@ -492,7 +548,7 @@ export class SettingsView implements View {
         `${st}。要求 Krita 5.0 及以上版本。安装前需关闭 Krita，无需管理员权限，重启 Krita 后生效。插件随 Krita 启动录制服务。`,
       ),
     ];
-    if (k) rows.push(this.row('本机 Krita', null, k.krita ? (k.running ? '已检测到 · 正在运行' : '已检测到') : '未检测到 Krita'));
+    if (k) rows.push(this.row('本机 Krita', this.value(k.krita ? (k.running ? '已检测到 · 正在运行' : '已检测到') : '未检测到')));
     const err = kritaPluginError();
     if (err) rows.push(this.row('安装失败', null, err));
     const pace = select<KritaPace>(
