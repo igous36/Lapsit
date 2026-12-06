@@ -1813,9 +1813,9 @@ h2 {
 /* 一行：左边名称 + 灰色说明，右边一列控件，各行左对齐 */
 .set-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(200px, 36%);
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 24px;
+  gap: 32px;
   min-height: 44px;
   padding: 7px 0;
 }
@@ -1845,7 +1845,32 @@ p.set-row__hint {
 
 .set-row__control {
   min-width: 0;
-  justify-self: start;
+  max-width: 360px;
+  justify-self: end;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* 控件都贴右边：下拉框、分段选择统一宽度，开关、按钮右对齐 */
+.set-row__control .inline {
+  justify-content: flex-end;
+}
+
+/* 控件列里的文字链接（打开、恢复默认、日志）也做成同样高度的次要按钮 */
+.set-row__control .link {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--color-input-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.set-row__control .link:hover {
+  background: var(--color-chip);
 }
 
 .view--settings .btn {
@@ -1856,7 +1881,21 @@ p.set-row__hint {
 }
 
 .view--settings .select {
+  width: 168px;
   height: 32px;
+  font-size: 13px;
+}
+
+.view--settings .seg {
+  width: 168px;
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+
+.view--settings .seg button {
+  flex: 1;
+  height: 26px;
+  padding: 0 6px;
   font-size: 13px;
 }
 
