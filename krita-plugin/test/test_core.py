@@ -116,8 +116,8 @@ class CoreTest(unittest.TestCase):
             lap.on_input()
             w.run(lap, 200)
         self.assertEqual(len(w.frames()), 1)
-        # 停手：最后一笔之后 700ms 内不读（循环里已经过了 200ms），之后读一次，3 秒后再补读一次
-        w.run(lap, 400)
+        # 停手：最后一笔之后 400ms 内不读（循环里已经过了 200ms），之后读一次，3 秒后再补读一次
+        w.run(lap, 100)
         self.assertEqual(len(w.frames()), 1)
         w.run(lap, 200)
         self.assertEqual(len(w.frames()), 2)
@@ -131,12 +131,12 @@ class CoreTest(unittest.TestCase):
         lap = started(w, doc_title="cat.kra", doc_id=7)
         w.run(lap, 3000)
         n = len(w.frames())
-        # 一直画，每笔之间空 400ms：过了 6 秒才在空当里读，之后照常按间隔
+        # 一直画，每笔之间空 350ms：过了 4 秒才在空当里读，之后照常按间隔
         for _ in range(30):
             lap.on_input()
-            w.run(lap, 400)
+            w.run(lap, 350)
         got = len(w.frames()) - n
-        self.assertTrue(2 <= got <= 5, got)
+        self.assertTrue(2 <= got <= 7, got)
 
     def test_never_while_pointer_down(self):
         w = World()
@@ -180,7 +180,7 @@ class CoreTest(unittest.TestCase):
         w.run(lap, 3000)
         n = len(w.frames())
         lap.on_input()
-        w.run(lap, 600)
+        w.run(lap, 300)
         self.assertEqual(len(w.frames()), n)
         w.run(lap, 200)
         self.assertEqual(len(w.frames()), n + 1)
