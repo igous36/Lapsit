@@ -21,7 +21,11 @@ const SIZE: u64 = 114_768_076;
 static DOWNLOADING: AtomicBool = AtomicBool::new(false);
 
 fn exe_name() -> &'static str {
-    if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" }
+    if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    }
 }
 
 pub fn downloaded_path() -> PathBuf {
@@ -30,7 +34,11 @@ pub fn downloaded_path() -> PathBuf {
 
 /// 现在用哪个 ffmpeg，和它是怎么来的
 pub fn resolve() -> Option<(PathBuf, &'static str)> {
-    if let Some(p) = prefs::load().ffmpeg_path.map(PathBuf::from).filter(|p| p.is_file()) {
+    if let Some(p) = prefs::load()
+        .ffmpeg_path
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+    {
         return Some((p, "custom"));
     }
     let d = downloaded_path();
@@ -53,9 +61,14 @@ fn version_of(p: &Path) -> Option<String> {
         c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     let out = c.output().ok()?;
-    let first = String::from_utf8_lossy(&out.stdout).lines().next()?.to_string();
+    let first = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()?
+        .to_string();
     // "ffmpeg version 9.0.2-essentials_build-www.gyan.dev Copyright ..." → "9.0.2-essentials_build-www.gyan.dev"
-    first.strip_prefix("ffmpeg version ").map(|r| r.split_whitespace().next().unwrap_or("").to_string())
+    first
+        .strip_prefix("ffmpeg version ")
+        .map(|r| r.split_whitespace().next().unwrap_or("").to_string())
 }
 
 #[derive(Serialize)]
@@ -78,12 +91,16 @@ pub async fn ffmpeg_info() -> FfmpegInfo {
         let (version, encoders) = match &found {
             Some((p, _)) => (
                 version_of(p),
-                lapsit_core::ffmpeg::probe_encoders(p).map(|v| v.into_iter().map(|e| e.ffmpeg_name()).collect()).unwrap_or_default(),
+                lapsit_core::ffmpeg::probe_encoders(p)
+                    .map(|v| v.into_iter().map(|e| e.ffmpeg_name()).collect())
+                    .unwrap_or_default(),
             ),
             None => (None, Vec::new()),
         };
         FfmpegInfo {
-            path: found.as_ref().map(|(p, _)| p.to_string_lossy().into_owned()),
+            path: found
+                .as_ref()
+                .map(|(p, _)| p.to_string_lossy().into_owned()),
             source: found.map(|(_, s)| s),
             version,
             encoders,
@@ -158,7 +175,11 @@ async fn download(app: &AppHandle) -> Result<String, String> {
         .user_agent(concat!("Lapsit/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| e.to_string())?;
-    let resp = client.get(URL).send().await.map_err(|e| format!("无法连接下载地址：{e}"))?;
+    let resp = client
+        .get(URL)
+        .send()
+        .await
+        .map_err(|e| format!("无法连接下载地址：{e}"))?;
     if !resp.status().is_success() {
         return Err(format!("下载失败：HTTP {}", resp.status()));
     }
@@ -171,7 +192,8 @@ async fn download(app: &AppHandle) -> Result<String, String> {
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| format!("下载中断：{e}"))?;
         hasher.update(&chunk);
-        file.write_all(&chunk).map_err(|e| format!("写入磁盘失败：{e}"))?;
+        file.write_all(&chunk)
+            .map_err(|e| format!("写入磁盘失败：{e}"))?;
         done += chunk.len() as u64;
         if done - last_emit > 512 * 1024 {
             last_emit = done;
@@ -189,7 +211,9 @@ async fn download(app: &AppHandle) -> Result<String, String> {
     emit("extract", done, total);
     let dir2 = dir.clone();
     let zp = zip_path.clone();
-    tauri::async_runtime::spawn_blocking(move || extract(&zp, &dir2)).await.map_err(|e| e.to_string())??;
+    tauri::async_runtime::spawn_blocking(move || extract(&zp, &dir2))
+        .await
+        .map_err(|e| e.to_string())??;
     let _ = std::fs::remove_file(&zip_path);
     // 用下载的这份：取消之前指定的路径
     let mut p = prefs::load();
