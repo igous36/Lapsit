@@ -1,7 +1,7 @@
 // 建节点的小工具和图标（Lucide，描边 1.8，和 Peekit 一致）。
 import {
   Brush, Check, ChevronDown, ChevronLeft, Circle, Combine, Contrast, Copy, Crop, Download, Ellipsis, Film, Folder, Info, Layers2, LayoutGrid,
-  Minus, Moon, PenLine, Pause, Pin, Play, Plus, Power, RotateCcw, Search, SlidersVertical, Square, Sun, Trash, Undo2, Upload, X,
+  Minus, Moon, PenLine, Pause, Pin, Play, Plus, Power, RotateCcw, Search, Settings, Square, Sun, Trash, Undo2, Upload, X,
   type IconNode,
 } from 'lucide';
 
@@ -75,7 +75,7 @@ export const I = {
   info: Info,
   film: Film,
   grid: LayoutGrid,
-  sliders: SlidersVertical,
+  settings: Settings,
   layers: Layers2,
   pin: Pin,
   brush: Brush,
