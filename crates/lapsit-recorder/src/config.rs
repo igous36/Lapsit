@@ -6,6 +6,7 @@
 use lapsit_core::activity::ActivityConfig;
 use lapsit_core::frame::RelRect;
 use crate::plugin::PluginConfig;
+use crate::sai::SaiConfig;
 use lapsit_core::gate::GateConfig;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -44,6 +45,8 @@ pub struct Config {
     pub capture_interval_ms: u64,
     /// Photoshop 插件：直接从 PS 读画布。
     pub plugin: PluginConfig,
+    /// SAI：直接从 SAI 进程内存读画布，版本不认得时用窗口捕获。
+    pub sai: SaiConfig,
     /// 绑定的软件都没在运行这么久（秒）后，录制服务自己退出；0 表示一直运行。
     /// PS 插件会在 PS 启动时把录制服务拉起来，所以平时不用常驻。
     pub exit_after_idle_secs: u64,
@@ -67,6 +70,7 @@ impl Default for Config {
             max_edge: 3840,
             capture_interval_ms: 250,
             plugin: PluginConfig::default(),
+            sai: SaiConfig::default(),
             exit_after_idle_secs: 120,
         }
     }

@@ -35,8 +35,11 @@ Artikit 的延时录制模块：画画时在后台安静地录，只存画面有
   从窗口标题认出是哪张画，换文档自动换作品，关掉窗口自动结束。
 - Photoshop 插件（`ps-plugin/`）：装上以后录 PS 时直接读画布的合成图，只有画布本身，不带界面，缩放、平移也不影响；
   插件没连上时自动退回窗口录制。
+- SAI：录 SAI2（和 SAI1）时直接从 SAI 进程内存里读画布，同样只有画布本身，缩放、旋转、翻转视图都不影响。
+  做法和内存布局来自 cromachina 的 [art-timelapse](https://github.com/cromachina/art-timelapse)（GPL-3.0），按 exe 的 MD5 认版本；
+  版本不在适配表里、或者读出来的数据不对时，自动退回窗口录制，日志里记下 exe 的 MD5。
 - 命令行 `lapsit`：查看状态、开始 / 停止 / 暂停、删掉最近几分钟、列出作品、导出 MP4 或 GIF。
-- SAI2 读内存、CSP / Procreate 导入在后面的版本做。
+- CSP / Procreate 导入在后面的版本做。
 
 ## 编 Lapsit 应用
 

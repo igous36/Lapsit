@@ -5,6 +5,7 @@ use lapsit_core::protocol::SOCKET_NAME;
 use lapsit_core::store::Store;
 use lapsit_recorder::config::{default_data_dir, Config};
 use lapsit_recorder::plugin::{PluginHub, Wire, WithPlugin};
+use lapsit_recorder::sai::WithSai;
 use lapsit_recorder::service::{Service, ServiceOptions};
 use lapsit_recorder::{ipc, log};
 use std::path::PathBuf;
@@ -78,6 +79,12 @@ fn run(data_dir: PathBuf, socket: &str) -> anyhow::Result<()> {
     let plugin_cfg = cfg.plugin.clone();
     let wire = Wire { min_interval_ms: cfg.gate.min_interval_ms, max_edge: plugin_cfg.max_edge };
     let capture = WithPlugin { hub: hub.clone(), fallback: capture };
+    // 录 SAI 时直接读 SAI 内存里的画布，版本不认得就用窗口捕获
+    #[cfg(windows)]
+    let opener = lapsit_recorder::sai::WinOpener;
+    #[cfg(not(windows))]
+    let opener = lapsit_recorder::sai::UnsupportedOpener;
+    let capture = WithSai::new(opener, cfg.sai.clone(), capture);
     let (svc, handle) = Service::new(cfg, ServiceOptions::default(), store, platform, capture);
     // Artikit 主页上的 Lapsit 磁贴（装了 Artikit 或 Lapsit 应用时才写）
     let tile_events = handle.events.subscribe();

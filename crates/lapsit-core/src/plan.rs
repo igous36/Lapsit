@@ -171,16 +171,21 @@ fn select(frames: &[&StoredFrame], k: usize, density: f64) -> Vec<usize> {
     out
 }
 
-/// 插件直接读画布的会话来源名。
+/// PS 插件直接读画布的会话来源名。
 pub const CANVAS_SOURCE: &str = "ps-plugin";
+
+/// 直接读画布（不是窗口截图）的来源：PS 插件、SAI 内存读取。
+pub fn is_canvas_source(source: &str) -> bool {
+    matches!(source, "ps-plugin" | "sai-canvas")
+}
 
 pub fn plan(all: &[StoredFrame], opts: &ExportOptions) -> Result<RenderPlan, PlanError> {
     let fps = opts.fps.max(1);
-    let canvas_only = opts.prefer_canvas && all.iter().any(|f| f.source == CANVAS_SOURCE);
+    let canvas_only = opts.prefer_canvas && all.iter().any(|f| is_canvas_source(&f.source));
     let mut frames: Vec<&StoredFrame> = all
         .iter()
         .filter(|f| opts.range.is_none_or(|(a, b)| f.t_ms >= a && f.t_ms <= b))
-        .filter(|f| !canvas_only || f.source == CANVAS_SOURCE)
+        .filter(|f| !canvas_only || is_canvas_source(&f.source))
         .collect();
     if frames.is_empty() {
         return Err(PlanError::NoFrames);
