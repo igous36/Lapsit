@@ -3,11 +3,12 @@
 不碰 Krita 和 Qt：Krita 的部分从 env 传进来（见 extension.py），这样能在普通 Python 里测（test/test_core.py）。
 所有方法都在 Krita 的主线程里调；网络读线程只往队列里放消息，由 tick() 取出来处理。
 
-什么时候取图：
+什么时候取图（录制服务在 config 里给 pace，见 PACES）：
 - 用户在 Krita 里松开鼠标、抬笔、松开按键（落笔、撤销、菜单命令、图层面板里的操作都会有）→ 标记“画面可能变了”；
-- 笔按着（鼠标键、数位笔压着）时绝不读，读画布要占 Krita 主线程，正在画的那一笔会卡；
-- 停手（最后一次松开）至少 QUIET_MS 再读，两次之间至少隔录制服务给的 min_interval_ms；
-  一直不停地画、标记超过 MAX_DEFER_MS 时，只等 SETTLE_MS 的空当就读，免得长时间一帧都没有；
+- 两次之间至少隔录制服务给的 min_interval_ms；
+- 读画布要占 Krita 主线程（实测约 30ms），正好碰上落笔那一笔会顿一下。所以除了“帧数优先”，笔按着时不读，
+  抬笔后等 quiet 毫秒再读；一直在画、标记超过 defer 毫秒时，抬笔有 gap 毫秒的空当就读，免得快速连画时一直等；
+- “帧数优先”笔按着也按间隔读，帧最全；
 - 滤镜、变换这类点了之后要算一会儿的操作，最后一次输入后 3 秒再读一次；
 - 换了当前文档、刚开始录或刚恢复时马上读一张。
 画面没变的帧由录制服务的变化门丢掉，这里不比较画面。
@@ -21,8 +22,14 @@ import queue
 import threading
 
 SETTLE_MS = 300
-QUIET_MS = 400
-MAX_DEFER_MS = 4000
+
+# quiet：抬笔后等多久；defer：标记多久以后改成只等 gap；None 表示和取帧间隔一样；down：笔按着也读
+PACES = {
+    "smooth": {"quiet": 400, "defer": 4000, "gap": 300, "down": False},
+    "balanced": {"quiet": 150, "defer": None, "gap": 60, "down": False},
+    "frames": {"quiet": 0, "defer": None, "gap": 0, "down": True},
+}
+DEFAULT_PACE = "balanced"
 FOLLOW_UP_MS = 3000
 RETRY_START_MS = 2000
 RETRY_MAX_MS = 15000
@@ -46,7 +53,7 @@ class Lapsit:
         self.inbox = queue.Queue()
         self.conn = None
         self.capturing = False
-        self.config = {"min_interval_ms": 2000, "max_edge": 3072}
+        self.config = {"min_interval_ms": 2000, "max_edge": 3072, "pace": DEFAULT_PACE}
         self.expected_title = None
         self.expected_id = None
         self.retry_ms = RETRY_START_MS
@@ -166,6 +173,8 @@ class Lapsit:
             for k in ("min_interval_ms", "max_edge"):
                 if isinstance(m.get(k), int) and m[k] > 0:
                     self.config[k] = m[k]
+            if m.get("pace") in PACES:
+                self.config["pace"] = m["pace"]
             path = m.get("recorder_path")
             if path and self.env.get("remember_recorder_path"):
                 try:
@@ -251,18 +260,25 @@ class Lapsit:
             return False
         if self.last_grab is not None and now - self.last_grab < self.config["min_interval_ms"]:
             return False
+        pace = PACES.get(self.config.get("pace"), PACES[DEFAULT_PACE])
         if self._pointer_down():
-            return False
-        since_input = now - self.last_input if self.last_input is not None else None
-        if self.dirty:
-            if now - self.dirty_since < SETTLE_MS:
+            if not pace["down"]:
                 return False
-            if since_input is None or since_input >= QUIET_MS:
+            # 帧数优先：笔按着也读，一笔很长时也按间隔出帧
+            self._mark(now)
+            self.dirty_since = min(self.dirty_since, now - pace["quiet"])
+        since_input = now - self.last_input if self.last_input is not None else None
+        quiet = pace["quiet"]
+        defer = pace["defer"] if pace["defer"] is not None else self.config["min_interval_ms"]
+        if self.dirty:
+            if now - self.dirty_since < min(SETTLE_MS, max(quiet, 100)) and not pace["down"]:
+                return False
+            if since_input is None or since_input >= quiet:
                 return True
-            # 一直在画：等过了 MAX_DEFER_MS，抓住两笔之间的空当
-            return now - self.dirty_since >= MAX_DEFER_MS and since_input >= SETTLE_MS
+            # 一直在画：标记够久了，抓住两笔之间的空当
+            return now - self.dirty_since >= defer and since_input >= pace["gap"]
         if self.follow_up_at is not None and now >= self.follow_up_at:
-            return since_input is None or since_input >= QUIET_MS
+            return since_input is None or since_input >= quiet
         return False
 
     def _grab(self, now):

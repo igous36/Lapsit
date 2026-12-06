@@ -78,7 +78,8 @@ fn run(data_dir: PathBuf, socket: &str) -> anyhow::Result<()> {
     let hub = PluginHub::new(PluginApp::Photoshop);
     let krita = PluginHub::new(PluginApp::Krita);
     let plugin_cfg = cfg.plugin.clone();
-    let wire = Wire { min_interval_ms: cfg.gate.min_interval_ms, max_edge: plugin_cfg.max_edge };
+    let wire = Wire { min_interval_ms: cfg.gate.min_interval_ms, max_edge: plugin_cfg.max_edge, pace: None };
+    let krita_wire = Wire { pace: Some(plugin_cfg.krita_pace), ..wire };
     let capture = WithPlugin { hubs: vec![hub.clone(), krita.clone()], fallback: capture };
     // 录 SAI 时直接读 SAI 内存里的画布，版本不认得就用窗口捕获
     #[cfg(windows)]
@@ -107,7 +108,7 @@ fn run(data_dir: PathBuf, socket: &str) -> anyhow::Result<()> {
         if let Err(e) = hub.serve(plugin_cfg.port, wire) {
             lapsit_recorder::log!("PS 插件端口 {} 用不了（{e}），录 PS 只用窗口捕获", plugin_cfg.port);
         }
-        if let Err(e) = krita.serve(plugin_cfg.krita_port, wire) {
+        if let Err(e) = krita.serve(plugin_cfg.krita_port, krita_wire) {
             lapsit_recorder::log!("Krita 插件端口 {} 用不了（{e}），录 Krita 只用窗口捕获", plugin_cfg.krita_port);
         }
     }

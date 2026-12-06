@@ -9,7 +9,7 @@
 //! - 插件 → 服务：`{"type":"hello","ps_version":"..","plugin_version":".."}`（Krita 插件发 `app_version`），
 //!   `{"type":"documents","active":1,"docs":[{"id":1,"title":"sea.psd"}]}`（打开的文档有变化时发，供用户选录哪几张），
 //!   `{"type":"frame","width":w,"height":h,"components":3|4,"doc_id":1,"doc_title":".."}` + 像素（RGB 或 RGBA，逐行紧排）
-//! - 服务 → 插件：`{"type":"config","min_interval_ms":2000,"max_edge":3072,"recorder_path":"C:\\..\\lapsit-recorder.exe"}`，
+//! - 服务 → 插件：`{"type":"config","min_interval_ms":2000,"max_edge":3072,"pace":"balanced"（只发给 Krita：smooth / balanced / frames）,"recorder_path":"C:\\..\\lapsit-recorder.exe"}`，
 //!   `{"type":"state","capturing":true,"doc_title":"sea.psd","doc_id":1}`（只有在录、没暂停时才取图；`doc_title` / `doc_id`
 //!   是正在录的那个文档，插件只发这张画的画面，切到别的画布时不发，多开文档时不会串到一张作品里）
 //!
@@ -42,11 +42,36 @@ pub struct PluginConfig {
     /// 插件取图的长边上限。PS 插件按缩略层级取不超过它的最大一层（长宽逐次减半），越大 PS 每次占用越久；
     /// Krita 插件直接缩到不超过它。
     pub max_edge: u32,
+    /// Krita 插件读画布的时机。
+    pub krita_pace: KritaPace,
+}
+
+/// Krita 插件什么时候读画布。每次读画布占 Krita 主线程约几十毫秒，正好碰上落笔那一笔会顿一下。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KritaPace {
+    /// 流畅优先：停笔 0.4 秒后才读，快速连画时帧少。
+    Smooth,
+    /// 均衡：抬笔 0.15 秒后读；一直在画时，满了取帧间隔就在下一次抬笔时读。笔按着时不读。
+    #[default]
+    Balanced,
+    /// 帧数优先：笔按着也按取帧间隔读，帧最全，每次会让 Krita 顿一下。
+    Frames,
+}
+
+impl KritaPace {
+    fn wire(self) -> &'static str {
+        match self {
+            KritaPace::Smooth => "smooth",
+            KritaPace::Balanced => "balanced",
+            KritaPace::Frames => "frames",
+        }
+    }
 }
 
 impl Default for PluginConfig {
     fn default() -> Self {
-        Self { enabled: true, port: 47810, krita_port: 47811, max_edge: 3072 }
+        Self { enabled: true, port: 47810, krita_port: 47811, max_edge: 3072, krita_pace: KritaPace::Balanced }
     }
 }
 
@@ -94,6 +119,8 @@ impl PluginApp {
 pub struct Wire {
     pub min_interval_ms: u64,
     pub max_edge: u32,
+    /// 读画布的时机（只发给 Krita 插件）。
+    pub pace: Option<KritaPace>,
 }
 
 /// 单帧最多这么多像素（16384²），防止坏数据把内存吃光。
@@ -142,6 +169,8 @@ enum ToPlugin {
     Config {
         min_interval_ms: u64,
         max_edge: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pace: Option<&'static str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         recorder_path: Option<String>,
     },
@@ -325,7 +354,7 @@ fn handle(stream: TcpStream, hub: &PluginHub, wire: Wire) -> anyhow::Result<()> 
 
 fn serve_conn(ws: &mut tungstenite::WebSocket<TcpStream>, hub: &PluginHub, id: u64, wire: Wire) -> anyhow::Result<()> {
     let recorder_path = std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned());
-    send(ws, &ToPlugin::Config { min_interval_ms: wire.min_interval_ms, max_edge: wire.max_edge, recorder_path })?;
+    send(ws, &ToPlugin::Config { min_interval_ms: wire.min_interval_ms, max_edge: wire.max_edge, pace: wire.pace.map(KritaPace::wire), recorder_path })?;
     let mut told: Option<(bool, Option<DocRef>)> = None;
     let mut header: Option<FrameHeader> = None;
     // 上一次因为不是正在录的文档而丢帧的文档名，同一张只记一行日志

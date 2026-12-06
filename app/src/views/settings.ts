@@ -1,7 +1,7 @@
 // 设置窗口。录制服务的设置改了马上存；录制服务在待机时自动重启让它生效，在录制时提示稍后重启（config.ts）。
 // 绑定的绘画软件在主窗口的“绘画软件”页，这里不重复。
 
-import { api, errText, type Config, type ConfigView, type ExportDir, type FfmpegInfo, type KritaPluginStatus, type PluginStatus, type Prefs } from '../api';
+import { api, errText, type Config, type ConfigView, type ExportDir, type FfmpegInfo, type KritaPace, type KritaPluginStatus, type PluginStatus, type Prefs } from '../api';
 import { button, el, I, segmented, select, svgIcon, toggle } from '../dom';
 import { appName, bytes } from '../format';
 import { confirmDialog, toast } from '../overlay';
@@ -495,6 +495,26 @@ export class SettingsView implements View {
     if (k) rows.push(this.row('本机 Krita', null, k.krita ? (k.running ? '已检测到 · 正在运行' : '已检测到') : '未检测到 Krita'));
     const err = kritaPluginError();
     if (err) rows.push(this.row('安装失败', null, err));
+    const pace = select<KritaPace>(
+      [
+        { value: 'smooth', label: '流畅优先' },
+        { value: 'balanced', label: '均衡' },
+        { value: 'frames', label: '帧数优先' },
+      ],
+      this.cfg.plugin.krita_pace ?? 'balanced',
+      (x) => {
+        this.cfg.plugin.krita_pace = x;
+        this.commit();
+        this.renderSection('krita');
+      },
+      'Krita 取帧节奏',
+    );
+    const paceHint: Record<KritaPace, string> = {
+      smooth: '停笔 0.4 秒后读取画布，快速连续绘制时帧数较少。',
+      balanced: '抬笔后读取画布，连续绘制时按取帧间隔出帧；落笔期间不读取。',
+      frames: '落笔期间也按取帧间隔读取画布，帧数最全；每次读取会使 Krita 短暂停顿。',
+    };
+    rows.push(this.row('取帧节奏', pace, paceHint[this.cfg.plugin.krita_pace ?? 'balanced']));
     // 开关和读图长边上限与 Photoshop 插件共用
     rows.push(this.row('读图设置', null, '“使用插件读取画布”和“读图长边上限”与 Photoshop 插件共用。'));
     return rows;

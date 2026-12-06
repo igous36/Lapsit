@@ -80,10 +80,10 @@ class World:
         return [m for m in self.conn.texts if m["type"] == "frame"]
 
 
-def started(world, capturing=True, **state):
-    lap = Lapsit(world.env())
+def started(world, capturing=True, pace="smooth", env=None, **state):
+    lap = Lapsit(env or world.env())
     lap.tick()
-    world.send({"type": "config", "min_interval_ms": 2000, "max_edge": 3072, "recorder_path": "C:\\L\\lapsit-recorder.exe"})
+    world.send({"type": "config", "min_interval_ms": 2000, "max_edge": 3072, "pace": pace, "recorder_path": "C:\\L\\lapsit-recorder.exe"})
     world.send({"type": "state", "capturing": capturing, **state})
     lap.tick()
     return lap
@@ -125,6 +125,47 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(len(w.frames()), 3, "最后一次输入后 3 秒补读一次")
         w.run(lap, 10000)
         self.assertEqual(len(w.frames()), 3, "没有新输入就不再读")
+
+    def test_balanced_fast_drawing_keeps_interval(self):
+        w = World()
+        lap = started(w, pace="balanced", doc_title="cat.kra", doc_id=7)
+        w.run(lap, 3000)
+        n = len(w.frames())
+        # 快速连画：每笔之间只空 100ms，10 秒里还是大约每 2 秒一帧
+        for _ in range(40):
+            lap.on_input()
+            w.run(lap, 100)
+            w.t += 150  # 按着笔画 150ms（这段时间不 tick 也一样，笔按着时不读）
+        got = len(w.frames()) - n
+        self.assertTrue(4 <= got <= 6, got)
+        # 停笔：0.15 秒后就读
+        lap.on_input()
+        w.t = max(w.t, lap.last_grab + 2000)
+        lap.last_input = w.t
+        w.run(lap, 100)
+        m = len(w.frames())
+        w.run(lap, 100)
+        self.assertEqual(len(w.frames()), m + 1)
+
+    def test_frames_pace_reads_while_pointer_down(self):
+        w = World()
+        down = {"v": False}
+        env = w.env()
+        env["pointer_down"] = lambda: down["v"]
+        lap = started(w, pace="frames", env=env, doc_title="cat.kra", doc_id=7)
+        w.run(lap, 3000)
+        n = len(w.frames())
+        # 一笔按着画 10 秒：照样每 2 秒一帧
+        down["v"] = True
+        w.run(lap, 10000)
+        self.assertTrue(4 <= len(w.frames()) - n <= 5, len(w.frames()) - n)
+        # 平衡档笔按着不读
+        w2 = World()
+        env2 = w2.env()
+        env2["pointer_down"] = lambda: True
+        lap2 = started(w2, pace="balanced", env=env2)
+        w2.run(lap2, 10000)
+        self.assertEqual(w2.frames(), [])
 
     def test_long_continuous_drawing_uses_gaps(self):
         w = World()

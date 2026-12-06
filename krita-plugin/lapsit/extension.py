@@ -33,7 +33,7 @@ else:
 from .core import Lapsit, fit_size
 from .ws import WsClient
 
-PLUGIN_VERSION = "0.1.0"
+PLUGIN_VERSION = "0.1.1"
 PORT = 47811
 SETTINGS_GROUP = "lapsit"
 

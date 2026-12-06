@@ -10,7 +10,7 @@ use lapsit_core::store::Store;
 use lapsit_recorder::config::Config;
 use lapsit_recorder::ipc::{self, Client};
 use lapsit_recorder::platform::TargetWindow;
-use lapsit_recorder::plugin::{PluginApp, PluginHub, Wire, WithPlugin};
+use lapsit_recorder::plugin::{KritaPace, PluginApp, PluginHub, Wire, WithPlugin};
 use lapsit_recorder::service::{Service, ServiceOptions};
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -55,7 +55,7 @@ fn start(title: &str, tag: &str) -> Running {
     // PS 和 Krita 各一个端口，同时开着
     let ps = PluginHub::new(PluginApp::Photoshop);
     let krita = PluginHub::new(PluginApp::Krita);
-    let wire = Wire { min_interval_ms: 300, max_edge: 2560 };
+    let wire = Wire { min_interval_ms: 300, max_edge: 2560, pace: Some(KritaPace::Balanced) };
     ps.serve_on(TcpListener::bind("127.0.0.1:0").unwrap(), wire).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
