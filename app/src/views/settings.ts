@@ -316,7 +316,6 @@ export class SettingsView implements View {
             this.renderService();
           }
         }, '开机时启动录制服务'),
-        '用于录制 SAI、Clip Studio Paint 等无插件的软件。开启后录制服务常驻后台，内存占用约 10 MB。仅使用 Photoshop 插件时无需开启。',
       ),
       this.row('绘画软件全部关闭后', exitSel, this.autostart ? '已开启开机启动，录制服务始终保持运行。' : undefined),
     );
