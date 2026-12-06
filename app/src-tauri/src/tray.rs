@@ -47,7 +47,11 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             "toggle" | "stop" => {
                 let paused = app
                     .try_state::<crate::recorder::RecorderState>()
-                    .and_then(|s| s.last.lock().ok().and_then(|l| l.as_ref().map(|s| matches!(s.state, RecState::Paused(_)))))
+                    .and_then(|s| {
+                        s.last.lock().ok().and_then(|l| {
+                            l.as_ref().map(|s| matches!(s.state, RecState::Paused(_)))
+                        })
+                    })
                     .unwrap_or(false);
                 let req = match e.id.as_ref() {
                     "stop" => Request::Stop,
@@ -61,18 +65,31 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         })
         .on_tray_icon_event(|tray, e| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = e
+            {
                 show_main(tray.app_handle());
             }
         })
         .build(app)?;
-    app.manage(Tray { icon, status, toggle, stop, last: Mutex::new(None) });
+    app.manage(Tray {
+        icon,
+        status,
+        toggle,
+        stop,
+        last: Mutex::new(None),
+    });
     Ok(())
 }
 
 /// 录制状态变了：换图标、提示和菜单
 pub fn update(app: &AppHandle, s: Option<&Status>) {
-    let Some(t) = app.try_state::<Tray>() else { return };
+    let Some(t) = app.try_state::<Tray>() else {
+        return;
+    };
     let key = s.map(|s| (s.state, s.artwork.as_ref().map(|a| a.name.clone())));
     {
         let mut last = t.last.lock().expect("锁");
@@ -81,17 +98,34 @@ pub fn update(app: &AppHandle, s: Option<&Status>) {
         }
         *last = key;
     }
-    let name = s.and_then(|s| s.artwork.as_ref().map(|a| a.name.clone())).unwrap_or_default();
+    let name = s
+        .and_then(|s| s.artwork.as_ref().map(|a| a.name.clone()))
+        .unwrap_or_default();
     let (line, tip, rec) = match s.map(|s| s.state) {
-        None => ("录制服务未运行".to_string(), "Lapsit · 录制服务未运行".to_string(), false),
+        None => (
+            "录制服务未运行".to_string(),
+            "Lapsit · 录制服务未运行".to_string(),
+            false,
+        ),
         Some(RecState::Idle) => ("待机".to_string(), "Lapsit · 待机".to_string(), false),
-        Some(RecState::Recording) => (format!("录制中 · {name}"), format!("Lapsit · 录制中\n{name}"), true),
+        Some(RecState::Recording) => (
+            format!("录制中 · {name}"),
+            format!("Lapsit · 录制中\n{name}"),
+            true,
+        ),
         Some(RecState::Paused(r)) => {
             let why = lapsit_recorder::artikit::pause_label(r);
-            (format!("已暂停（{why}）· {name}"), format!("Lapsit · 已暂停（{why}）\n{name}"), false)
+            (
+                format!("已暂停（{why}）· {name}"),
+                format!("Lapsit · 已暂停（{why}）\n{name}"),
+                false,
+            )
         }
     };
-    let active = matches!(s.map(|s| s.state), Some(RecState::Recording | RecState::Paused(_)));
+    let active = matches!(
+        s.map(|s| s.state),
+        Some(RecState::Recording | RecState::Paused(_))
+    );
     let paused = matches!(s.map(|s| s.state), Some(RecState::Paused(_)));
     let _ = t.status.set_text(line);
     let _ = t.toggle.set_text(if paused { "继续" } else { "暂停" });

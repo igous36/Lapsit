@@ -24,23 +24,46 @@ fn cache_path(process: &str) -> Option<PathBuf> {
 /// 软件图标，PNG 的 data URL；读不到返回 None（界面上显示首字母）
 #[tauri::command]
 pub async fn app_icon(process: String) -> Option<String> {
-    tauri::async_runtime::spawn_blocking(move || icon_png(&process).map(|png| format!("data:image/png;base64,{}", base64(&png))))
-        .await
-        .ok()
-        .flatten()
+    tauri::async_runtime::spawn_blocking(move || {
+        icon_png(&process).map(|png| format!("data:image/png;base64,{}", base64(&png)))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// 每个进程名在本机能不能找到 exe（“绘画软件”页只列装了的内置软件）
+#[tauri::command]
+pub async fn apps_installed(processes: Vec<String>) -> Vec<bool> {
+    tauri::async_runtime::spawn_blocking(move || {
+        processes.iter().map(|p| locate(p).is_some()).collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// 找软件的 exe；找到就记下位置，下次软件没开、也查不到注册表时直接用
+fn locate(process: &str) -> Option<PathBuf> {
+    let cache = cache_path(process)?;
+    let remembered = cache.with_extension("path");
+    let exe = win::running(process)
+        .or_else(|| {
+            std::fs::read_to_string(&remembered)
+                .ok()
+                .map(|s| PathBuf::from(s.trim()))
+                .filter(|p| file_name_is(p, process) && p.is_file())
+        })
+        .or_else(|| win::find_exe(process))?;
+    if let Some(dir) = cache.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = crate::paths::write_atomic(&remembered, exe.to_string_lossy().as_bytes());
+    Some(exe)
 }
 
 fn icon_png(process: &str) -> Option<Vec<u8>> {
     let cache = cache_path(process)?;
-    let remembered = cache.with_extension("path");
-    let exe = win::running(process)
-        .or_else(|| std::fs::read_to_string(&remembered).ok().map(|s| PathBuf::from(s.trim())).filter(|p| file_name_is(p, process) && p.is_file()))
-        .or_else(|| win::find_exe(process));
-    if let Some(exe) = exe {
-        if let Some(dir) = cache.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = crate::paths::write_atomic(&remembered, exe.to_string_lossy().as_bytes());
+    if let Some(exe) = locate(process) {
         let fresh = match (mtime(&exe), mtime(&cache)) {
             (Some(e), Some(c)) => c >= e,
             _ => false,
@@ -77,11 +100,21 @@ fn base64(bytes: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for c in bytes.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
         s.push(T[(n >> 18) as usize & 63] as char);
         s.push(T[(n >> 12) as usize & 63] as char);
-        s.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        s.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+        s.push(if c.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        s.push(if c.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     s
 }
@@ -115,7 +148,8 @@ fn exe_of_value_name(name: &str) -> Option<PathBuf> {
     let path = &name[..end];
     // 只要本地盘上的绝对路径（排除 \\?\、网络路径等）
     let b = path.as_bytes();
-    (b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')).then(|| PathBuf::from(path))
+    (b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
+        .then(|| PathBuf::from(path))
 }
 
 #[allow(dead_code)]
@@ -131,24 +165,29 @@ mod win {
     use ::windows::core::{HSTRING, PCWSTR, PWSTR};
     use ::windows::Win32::Foundation::{CloseHandle, ERROR_MORE_DATA, ERROR_SUCCESS};
     use ::windows::Win32::Graphics::Gdi::{
-        DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
+        DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO,
+        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
     };
     use ::windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
     };
     use ::windows::Win32::System::Registry::{
-        RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ,
-        RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+        RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, HKEY,
+        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
     };
     use ::windows::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use ::windows::Win32::UI::Shell::SHDefExtractIconW;
     use ::windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
     use std::path::{Path, PathBuf};
 
     pub fn find_exe(process: &str) -> Option<PathBuf> {
-        app_paths(process).or_else(|| uninstall(process)).or_else(|| ran_before(process))
+        app_paths(process)
+            .or_else(|| uninstall(process))
+            .or_else(|| ran_before(process))
     }
 
     /// 正在运行的同名进程的完整路径
@@ -162,14 +201,28 @@ mod win {
             let mut found = None;
             let mut ok = Process32FirstW(snap, &mut e).is_ok();
             while ok {
-                let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+                let len = e
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(e.szExeFile.len());
                 let name = String::from_utf16_lossy(&e.szExeFile[..len]);
                 if name.eq_ignore_ascii_case(process) {
-                    if let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, e.th32ProcessID) {
+                    if let Ok(h) =
+                        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, e.th32ProcessID)
+                    {
                         let mut buf = [0u16; 1024];
                         let mut n = buf.len() as u32;
-                        if QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n).is_ok() {
-                            found = Some(PathBuf::from(String::from_utf16_lossy(&buf[..n as usize])));
+                        if QueryFullProcessImageNameW(
+                            h,
+                            PROCESS_NAME_WIN32,
+                            PWSTR(buf.as_mut_ptr()),
+                            &mut n,
+                        )
+                        .is_ok()
+                        {
+                            found =
+                                Some(PathBuf::from(String::from_utf16_lossy(&buf[..n as usize])));
                         }
                         let _ = CloseHandle(h);
                     }
@@ -187,15 +240,28 @@ mod win {
     fn reg_string(root: HKEY, sub: &str, value: Option<&str>) -> Option<String> {
         let sub = HSTRING::from(sub);
         let value = value.map(HSTRING::from);
-        let vptr = value.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr()));
+        let vptr = value
+            .as_ref()
+            .map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr()));
         let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
         unsafe {
             let mut size = 0u32;
-            if RegGetValueW(root, &sub, vptr, flags, None, None, Some(&mut size)) != ERROR_SUCCESS || size < 2 {
+            if RegGetValueW(root, &sub, vptr, flags, None, None, Some(&mut size)) != ERROR_SUCCESS
+                || size < 2
+            {
                 return None;
             }
             let mut buf = vec![0u16; (size as usize).div_ceil(2)];
-            if RegGetValueW(root, &sub, vptr, flags, None, Some(buf.as_mut_ptr().cast()), Some(&mut size)) != ERROR_SUCCESS {
+            if RegGetValueW(
+                root,
+                &sub,
+                vptr,
+                flags,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut size),
+            ) != ERROR_SUCCESS
+            {
                 return None;
             }
             let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
@@ -216,12 +282,18 @@ mod win {
     /// 卸载信息（控制面板“程序和功能”那份）：DisplayIcon 指向同名 exe，或 InstallLocation 下有它
     fn uninstall(process: &str) -> Option<PathBuf> {
         const KEYS: [(HKEY, &str); 3] = [
-            (HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (
+                HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+            ),
             (
                 HKEY_LOCAL_MACHINE,
                 r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
             ),
-            (HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (
+                HKEY_CURRENT_USER,
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+            ),
         ];
         for (root, base) in KEYS {
             for name in subkeys(root, base) {
@@ -232,14 +304,21 @@ mod win {
                         return Some(p);
                     }
                     // DisplayIcon 指向 .ico 或卸载程序时：看它旁边
-                    if let Some(found) = p.parent().filter(|d| !d.as_os_str().is_empty()).and_then(|d| exe_candidates(d, process).into_iter().find(|c| c.is_file())) {
+                    if let Some(found) = p
+                        .parent()
+                        .filter(|d| !d.as_os_str().is_empty())
+                        .and_then(|d| exe_candidates(d, process).into_iter().find(|c| c.is_file()))
+                    {
                         return Some(found);
                     }
                 }
                 if let Some(dir) = reg_string(root, &sub, Some("InstallLocation")) {
                     let dir = dir.trim().trim_matches('"');
                     if !dir.is_empty() {
-                        if let Some(found) = exe_candidates(Path::new(dir), process).into_iter().find(|c| c.is_file()) {
+                        if let Some(found) = exe_candidates(Path::new(dir), process)
+                            .into_iter()
+                            .find(|c| c.is_file())
+                        {
                             return Some(found);
                         }
                     }
@@ -265,13 +344,23 @@ mod win {
         let mut out = Vec::new();
         unsafe {
             let mut key = HKEY::default();
-            if RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut key) != ERROR_SUCCESS {
+            if RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut key) != ERROR_SUCCESS
+            {
                 return out;
             }
             for i in 0.. {
                 let mut buf = [0u16; 1024];
                 let mut n = buf.len() as u32;
-                let r = RegEnumValueW(key, i, Some(PWSTR(buf.as_mut_ptr())), &mut n, None, None, None, None);
+                let r = RegEnumValueW(
+                    key,
+                    i,
+                    Some(PWSTR(buf.as_mut_ptr())),
+                    &mut n,
+                    None,
+                    None,
+                    None,
+                    None,
+                );
                 if r == ERROR_MORE_DATA {
                     continue;
                 }
@@ -289,13 +378,24 @@ mod win {
         let mut out = Vec::new();
         unsafe {
             let mut key = HKEY::default();
-            if RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut key) != ERROR_SUCCESS {
+            if RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut key) != ERROR_SUCCESS
+            {
                 return out;
             }
             for i in 0.. {
                 let mut buf = [0u16; 256];
                 let mut n = buf.len() as u32;
-                if RegEnumKeyExW(key, i, Some(PWSTR(buf.as_mut_ptr())), &mut n, None, None, None, None) != ERROR_SUCCESS {
+                if RegEnumKeyExW(
+                    key,
+                    i,
+                    Some(PWSTR(buf.as_mut_ptr())),
+                    &mut n,
+                    None,
+                    None,
+                    None,
+                    None,
+                ) != ERROR_SUCCESS
+                {
                     break;
                 }
                 out.push(String::from_utf16_lossy(&buf[..n as usize]));
@@ -310,7 +410,9 @@ mod win {
         unsafe {
             let path = HSTRING::from(exe.as_os_str());
             let mut icon = HICON::default();
-            if SHDefExtractIconW(&path, 0, 0, Some(&mut icon), None, px).is_err() || icon.is_invalid() {
+            if SHDefExtractIconW(&path, 0, 0, Some(&mut icon), None, px).is_err()
+                || icon.is_invalid()
+            {
                 return None;
             }
             let out = icon_rgba(icon).and_then(|(rgba, w, h)| encode_png(&rgba, w, h));
@@ -354,7 +456,12 @@ mod win {
 
     unsafe fn bitmap_size(bm: HBITMAP) -> Option<(u32, u32)> {
         let mut b = BITMAP::default();
-        if GetObjectW(bm.into(), size_of::<BITMAP>() as i32, Some((&mut b as *mut BITMAP).cast())) == 0 {
+        if GetObjectW(
+            bm.into(),
+            size_of::<BITMAP>() as i32,
+            Some((&mut b as *mut BITMAP).cast()),
+        ) == 0
+        {
             return None;
         }
         (b.bmWidth > 0 && b.bmHeight > 0).then_some((b.bmWidth as u32, b.bmHeight as u32))
@@ -375,7 +482,15 @@ mod win {
             ..Default::default()
         };
         let mut buf = vec![0u8; (w * h * 4) as usize];
-        let lines = GetDIBits(hdc, bm, 0, h, Some(buf.as_mut_ptr().cast()), &mut bmi, DIB_RGB_COLORS);
+        let lines = GetDIBits(
+            hdc,
+            bm,
+            0,
+            h,
+            Some(buf.as_mut_ptr().cast()),
+            &mut bmi,
+            DIB_RGB_COLORS,
+        );
         (lines == h as i32).then_some(buf)
     }
 }
@@ -405,8 +520,14 @@ mod tests {
             icon_path_of(r#""C:\Krita\bin\krita.exe",0"#),
             PathBuf::from(r"C:\Krita\bin\krita.exe")
         );
-        assert_eq!(icon_path_of(r"C:\SAI2\sai2.exe"), PathBuf::from(r"C:\SAI2\sai2.exe"));
-        assert_eq!(icon_path_of(r"C:\a,b\x.exe,-101"), PathBuf::from(r"C:\a,b\x.exe"));
+        assert_eq!(
+            icon_path_of(r"C:\SAI2\sai2.exe"),
+            PathBuf::from(r"C:\SAI2\sai2.exe")
+        );
+        assert_eq!(
+            icon_path_of(r"C:\a,b\x.exe,-101"),
+            PathBuf::from(r"C:\a,b\x.exe")
+        );
     }
 
     #[test]
@@ -415,7 +536,10 @@ mod tests {
             exe_of_value_name(r"D:\sai2-Alpha-20261201-64bit-ja\sai2.exe.FriendlyAppName"),
             Some(PathBuf::from(r"D:\sai2-Alpha-20261201-64bit-ja\sai2.exe"))
         );
-        assert_eq!(exe_of_value_name(r"C:\Tools\sai2.EXE"), Some(PathBuf::from(r"C:\Tools\sai2.EXE")));
+        assert_eq!(
+            exe_of_value_name(r"C:\Tools\sai2.EXE"),
+            Some(PathBuf::from(r"C:\Tools\sai2.EXE"))
+        );
         assert_eq!(exe_of_value_name(r"C:\x\notes.exercise.txt"), None);
         assert_eq!(exe_of_value_name(r"\\server\share\sai2.exe"), None);
         assert_eq!(exe_of_value_name("@shell32.dll,-1"), None);
@@ -439,7 +563,9 @@ mod tests {
     fn cache_name_rejects_paths() {
         assert!(cache_path(r"..\x.exe").is_none());
         assert!(cache_path("a/b.exe").is_none());
-        assert!(cache_path("Photoshop.exe").unwrap().ends_with("photoshop.exe.png"));
+        assert!(cache_path("Photoshop.exe")
+            .unwrap()
+            .ends_with("photoshop.exe.png"));
     }
 
     #[test]

@@ -50,7 +50,9 @@ fn log_info(msg: String) {
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| artikit::on_second_instance(app, argv)))
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            artikit::on_second_instance(app, argv)
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         // 自动更新：地址和验签公钥写在 tauri.conf.json，前端改不了（见 update.rs、src/updater.ts）
@@ -58,7 +60,9 @@ pub fn run() {
         .manage(recorder::RecorderState::default())
         .manage(assets::Allowed::default())
         .manage(export::ExportState::default())
-        .manage(artikit::PendingLink(std::sync::Mutex::new(artikit::parse_link(&args))))
+        .manage(artikit::PendingLink(std::sync::Mutex::new(
+            artikit::parse_link(&args),
+        )))
         .setup(|app| {
             tray::setup(app.handle())?;
             recorder::spawn_watcher(app.handle().clone());
@@ -104,6 +108,7 @@ pub fn run() {
             ffmpeg_setup::ffmpeg_set_path,
             ffmpeg_setup::ffmpeg_download,
             app_icons::app_icon,
+            app_icons::apps_installed,
             settings::config_get,
             settings::config_set,
             settings::store_move,

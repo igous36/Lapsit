@@ -33,11 +33,17 @@ function iconBox(b: Binding): HTMLElement {
   return box;
 }
 
+/** 内置的几款（默认绑定）：本机没装、也没录过作品时不列出来。用户自己添加的总是列出 */
+const BUILTIN = ['photoshop.exe', 'sai2.exe', 'clipstudiopaint.exe', 'krita.exe'];
+
 export class AppsPanel {
   readonly root = el('div', { class: 'panel panel--apps' });
   private list = el('div', { class: 'app-list' });
   private v: ConfigView | null = null;
   private saveTimer = 0;
+  /** 小写进程名 → 本机找得到 exe，或者已经有它录的作品 */
+  private present = new Set<string>();
+  private showMissing = false;
 
   constructor() {
     const name = el('input', { class: 'input', placeholder: '软件名称（例：Krita）', 'aria-label': '软件名称' });
@@ -74,11 +80,28 @@ export class AppsPanel {
   async load(): Promise<void> {
     try {
       this.v = await api.config();
+      await this.detect();
     } catch (e) {
       this.list.replaceChildren(el('p', { class: 'panel__hint' }, [`无法读取设置：${errText(e)}`]));
       return;
     }
     this.render();
+  }
+
+  /** 内置软件哪些在这台电脑上：找得到 exe（含运行过的记录），或者作品库里有它录的作品 */
+  private async detect(): Promise<void> {
+    const builtins = (this.v?.config.bindings ?? []).map((b) => b.process).filter((p) => BUILTIN.includes(p.toLowerCase()));
+    const [installed, library] = await Promise.all([
+      api.appsInstalled(builtins).catch(() => builtins.map(() => true)),
+      api.library().catch(() => []),
+    ]);
+    this.present = new Set(builtins.filter((_, i) => installed[i]).map((p) => p.toLowerCase()));
+    for (const a of library) this.present.add(a.app.toLowerCase());
+  }
+
+  private visible(b: Binding): boolean {
+    const p = b.process.toLowerCase();
+    return this.showMissing || !BUILTIN.includes(p) || this.present.has(p);
   }
 
   private commit(now = false): void {
@@ -90,8 +113,11 @@ export class AppsPanel {
 
   private render(): void {
     const bindings = this.v?.config.bindings ?? [];
+    const hidden = bindings.filter((b) => BUILTIN.includes(b.process.toLowerCase()) && !this.present.has(b.process.toLowerCase()));
     this.list.replaceChildren(
-      ...bindings.map((b, i) => {
+      ...bindings.flatMap((b, i) => {
+        if (!this.visible(b)) return [];
+        const missing = hidden.includes(b);
         const crop = el('button', { type: 'button', class: 'link link--quiet', title: '画布区域' }, [b.crop ? '自定义区域' : '整个窗口']);
         crop.addEventListener('click', () => openCrop(b.process));
         const del = iconButton(I.trash, `移除 ${b.name}`, 'icon-btn--small app-row__del');
@@ -104,17 +130,35 @@ export class AppsPanel {
           b.auto_start = v;
           this.commit();
         }, `${b.name} 自动开始录制`);
-        return el('div', { class: 'app-row' }, [
-          iconBox(b),
-          el('div', { class: 'app-row__text' }, [
-            el('div', { class: 'app-row__name' }, [b.name]),
-            el('div', { class: 'app-row__sub' }, [el('span', { class: 'mono' }, [b.process]), el('span', { class: 'app-row__sep' }, ['·']), crop]),
+        return [
+          el('div', { class: `app-row${missing ? ' app-row--missing' : ''}` }, [
+            iconBox(b),
+            el('div', { class: 'app-row__text' }, [
+              el('div', { class: 'app-row__name' }, [b.name]),
+              el('div', { class: 'app-row__sub' }, [
+                el('span', { class: 'mono' }, [b.process]),
+                el('span', { class: 'app-row__sep' }, ['·']),
+                missing ? el('span', {}, ['未检测到']) : crop,
+              ]),
+            ]),
+            del,
+            auto,
           ]),
-          del,
-          auto,
-        ]);
+        ];
       }),
     );
-    if (bindings.length === 0) this.list.append(el('p', { class: 'panel__hint' }, ['尚未绑定绘画软件。']));
+    if (bindings.length === hidden.length && !this.showMissing) this.list.append(el('p', { class: 'panel__hint' }, ['未检测到支持的绘画软件。']));
+    if (bindings.length === 0) this.list.replaceChildren(el('p', { class: 'panel__hint' }, ['尚未绑定绘画软件。']));
+    if (hidden.length) {
+      // 检测漏了（比如免安装的软件还没打开过）也有地方打开
+      const more = el('button', { type: 'button', class: 'link link--quiet app-list__more' }, [
+        this.showMissing ? '隐藏未检测到的软件' : `显示未检测到的软件（${hidden.length}）`,
+      ]);
+      more.addEventListener('click', () => {
+        this.showMissing = !this.showMissing;
+        this.render();
+      });
+      this.list.append(more);
+    }
   }
 }

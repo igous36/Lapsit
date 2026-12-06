@@ -1297,6 +1297,17 @@ h2 {
   opacity: 1;
 }
 
+.app-row--missing .app-row__icon,
+.app-row--missing .app-row__text {
+  opacity: 0.5;
+}
+
+.app-list .app-list__more {
+  align-self: flex-start;
+  margin: 6px 0 0 8px;
+  font-size: 12px;
+}
+
 .link--quiet {
   flex: none;
   font-size: inherit;

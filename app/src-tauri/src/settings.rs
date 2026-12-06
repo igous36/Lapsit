@@ -24,9 +24,15 @@ pub fn config_get(app: AppHandle) -> Result<ConfigView, String> {
     assets::allow_store(&app, &store);
     Ok(ConfigView {
         store_dir: store.to_string_lossy().into_owned(),
-        default_store_dir: paths::data_dir().join("store").to_string_lossy().into_owned(),
+        default_store_dir: paths::data_dir()
+            .join("store")
+            .to_string_lossy()
+            .into_owned(),
         data_dir: paths::data_dir().to_string_lossy().into_owned(),
-        log_path: paths::data_dir().join("recorder.log").to_string_lossy().into_owned(),
+        log_path: paths::data_dir()
+            .join("recorder.log")
+            .to_string_lossy()
+            .into_owned(),
         config,
     })
 }
@@ -36,12 +42,21 @@ fn validate(cfg: &Config) -> Result<(), String> {
         if b.name.trim().is_empty() || b.process.trim().is_empty() {
             return Err("请填写软件名称和进程名".into());
         }
-        if cfg.bindings[..i].iter().any(|o| o.process.eq_ignore_ascii_case(&b.process)) {
+        if cfg.bindings[..i]
+            .iter()
+            .any(|o| o.process.eq_ignore_ascii_case(&b.process))
+        {
             return Err(format!("{} 已重复绑定", b.process));
         }
         if let Some(c) = b.crop {
             let ok = |v: f32| (0.0..=1.0).contains(&v);
-            if !(ok(c.x) && ok(c.y) && c.width > 0.01 && c.height > 0.01 && c.x + c.width <= 1.001 && c.y + c.height <= 1.001) {
+            if !(ok(c.x)
+                && ok(c.y)
+                && c.width > 0.01
+                && c.height > 0.01
+                && c.x + c.width <= 1.001
+                && c.y + c.height <= 1.001)
+            {
                 return Err(format!("{} 的画布区域超出窗口范围", b.name));
             }
         }
@@ -74,7 +89,12 @@ struct MoveProgress {
     total: u64,
 }
 
-fn copy_tree(from: &Path, to: &Path, done: &mut u64, tick: &mut dyn FnMut(u64)) -> std::io::Result<()> {
+fn copy_tree(
+    from: &Path,
+    to: &Path,
+    done: &mut u64,
+    tick: &mut dyn FnMut(u64),
+) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for e in std::fs::read_dir(from)? {
         let e = e?;
@@ -90,13 +110,19 @@ fn copy_tree(from: &Path, to: &Path, done: &mut u64, tick: &mut dyn FnMut(u64)) 
 }
 
 fn is_empty_dir(p: &Path) -> bool {
-    std::fs::read_dir(p).map(|mut r| r.next().is_none()).unwrap_or(true)
+    std::fs::read_dir(p)
+        .map(|mut r| r.next().is_none())
+        .unwrap_or(true)
 }
 
 /// 帧仓库换位置。`move_existing`：把已有作品一起搬过去（同一个盘直接改名，跨盘先复制再删）。
 /// 搬的时候录制服务要停着，搬完再按原样启动。
 #[tauri::command]
-pub async fn store_move(app: AppHandle, new_dir: String, move_existing: bool) -> Result<(), String> {
+pub async fn store_move(
+    app: AppHandle,
+    new_dir: String,
+    move_existing: bool,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let new_dir = PathBuf::from(new_dir.trim());
         if !new_dir.is_absolute() {
@@ -136,24 +162,30 @@ pub async fn store_move(app: AppHandle, new_dir: String, move_existing: bool) ->
                     let mut tick = |d: u64| {
                         if d - last > 8 * 1024 * 1024 {
                             last = d;
-                            let _ = app.emit("store-move-progress", MoveProgress { done: d, total });
+                            let _ =
+                                app.emit("store-move-progress", MoveProgress { done: d, total });
                         }
                     };
-                    copy_tree(&old_dir, &new_dir, &mut done, &mut tick).map_err(|e| {
-                        format!("复制失败（原帧仓库未改动）：{e}")
-                    })?;
+                    copy_tree(&old_dir, &new_dir, &mut done, &mut tick)
+                        .map_err(|e| format!("复制失败（原帧仓库未改动）：{e}"))?;
                     let _ = app.emit("store-move-progress", MoveProgress { done: total, total });
                     if let Err(e) = std::fs::remove_dir_all(&old_dir) {
                         eprintln!("[lapsit] 删旧帧仓库失败：{e}");
                     }
                 }
             } else {
-                std::fs::create_dir_all(&new_dir).map_err(|e| format!("无法创建 {}：{e}", new_dir.display()))?;
+                std::fs::create_dir_all(&new_dir)
+                    .map_err(|e| format!("无法创建 {}：{e}", new_dir.display()))?;
             }
             let default = paths::data_dir().join("store");
-            cfg.store_dir = if new_dir == default { None } else { Some(new_dir.clone()) };
+            cfg.store_dir = if new_dir == default {
+                None
+            } else {
+                Some(new_dir.clone())
+            };
             let bytes = serde_json::to_vec_pretty(&cfg).map_err(|e| e.to_string())?;
-            paths::write_atomic(&paths::config_path(), &bytes).map_err(|e| format!("保存设置失败：{e}"))?;
+            paths::write_atomic(&paths::config_path(), &bytes)
+                .map_err(|e| format!("保存设置失败：{e}"))?;
             assets::allow_store(&app, &new_dir);
             Ok(())
         })();
@@ -198,9 +230,15 @@ pub fn autostart_set(on: bool) -> Result<(), String> {
     if on {
         let exe = paths::recorder_exe().ok_or("未找到 lapsit-recorder.exe")?;
         let value = format!("\"{}\"", exe.display());
-        let o = reg(&["add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", &value, "/f"]).map_err(|e| e.to_string())?;
+        let o = reg(&[
+            "add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", &value, "/f",
+        ])
+        .map_err(|e| e.to_string())?;
         if !o.status.success() {
-            return Err(format!("写注册表失败：{}", String::from_utf8_lossy(&o.stderr).trim()));
+            return Err(format!(
+                "写注册表失败：{}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            ));
         }
     } else {
         let _ = reg(&["delete", RUN_KEY, "/v", RUN_VALUE, "/f"]);
@@ -222,16 +260,28 @@ fn plugin_source(app: &AppHandle) -> Option<PathBuf> {
     }
     // 开发时用仓库里的
     let exe = std::env::current_exe().ok()?;
-    exe.ancestors().map(|a| a.join("ps-plugin")).find(|p| p.join("manifest.json").is_file() && p.join("install-sideload.ps1").is_file())
+    exe.ancestors()
+        .map(|a| a.join("ps-plugin"))
+        .find(|p| p.join("manifest.json").is_file() && p.join("install-sideload.ps1").is_file())
 }
 
 fn manifest(dir: &Path) -> Option<(String, String)> {
-    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).ok()?).ok()?;
-    Some((v["id"].as_str()?.to_string(), v["version"].as_str()?.to_string()))
+    let v: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).ok()?).ok()?;
+    Some((
+        v["id"].as_str()?.to_string(),
+        v["version"].as_str()?.to_string(),
+    ))
 }
 
 fn external_dir() -> Option<PathBuf> {
-    std::env::var_os("CommonProgramFiles").map(|p| PathBuf::from(p).join("Adobe").join("UXP").join("Plugins").join("External"))
+    std::env::var_os("CommonProgramFiles").map(|p| {
+        PathBuf::from(p)
+            .join("Adobe")
+            .join("UXP")
+            .join("Plugins")
+            .join("External")
+    })
 }
 
 #[derive(Serialize)]
@@ -254,13 +304,25 @@ const MIN_PS_YEAR: u32 = 2023;
 fn supported_photoshop(dirs: impl IntoIterator<Item = PathBuf>) -> Vec<String> {
     let mut found: Vec<(u32, String)> = Vec::new();
     for d in dirs {
-        let Some(name) = d.file_name().and_then(|n| n.to_str()).map(|n| n.trim().to_string()) else { continue };
-        let Some(rest) = name.strip_prefix("Adobe Photoshop") else { continue };
+        let Some(name) = d
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.trim().to_string())
+        else {
+            continue;
+        };
+        let Some(rest) = name.strip_prefix("Adobe Photoshop") else {
+            continue;
+        };
         let rest = rest.trim();
         let year = if rest.to_ascii_lowercase().contains("beta") {
             u32::MAX
         } else {
-            match rest.split_whitespace().next().and_then(|y| y.parse::<u32>().ok()) {
+            match rest
+                .split_whitespace()
+                .next()
+                .and_then(|y| y.parse::<u32>().ok())
+            {
                 Some(y) if y >= MIN_PS_YEAR => y,
                 _ => continue,
             }
@@ -279,7 +341,13 @@ fn photoshop_installs() -> Vec<String> {
         return Vec::new();
     }
     let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Ok(o) = reg(&["query", r"HKLM\SOFTWARE\Adobe\Photoshop", "/s", "/v", "ApplicationPath"]) {
+    if let Ok(o) = reg(&[
+        "query",
+        r"HKLM\SOFTWARE\Adobe\Photoshop",
+        "/s",
+        "/v",
+        "ApplicationPath",
+    ]) {
         for line in String::from_utf8_lossy(&o.stdout).lines() {
             if let Some((_, v)) = line.split_once("REG_SZ") {
                 dirs.push(PathBuf::from(v.trim().trim_end_matches(['\\', '/'])));
@@ -293,7 +361,10 @@ fn photoshop_installs() -> Vec<String> {
             }
         }
     }
-    supported_photoshop(dirs.into_iter().filter(|d| d.join("Photoshop.exe").is_file()))
+    supported_photoshop(
+        dirs.into_iter()
+            .filter(|d| d.join("Photoshop.exe").is_file()),
+    )
 }
 
 #[tauri::command]
@@ -306,7 +377,9 @@ pub fn ps_plugin_status(app: AppHandle) -> PluginStatus {
         installed_version: None,
         photoshop: photoshop_installs(),
     };
-    let (Some((id, ver)), Some(ext)) = (src, external_dir()) else { return st };
+    let (Some((id, ver)), Some(ext)) = (src, external_dir()) else {
+        return st;
+    };
     if let Ok(rd) = std::fs::read_dir(&ext) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
@@ -336,13 +409,16 @@ pub async fn ps_plugin_install(app: AppHandle) -> Result<(), String> {
         let inner = elevated_command(&dir.join("install-sideload.ps1"), &dir, &recorder, &log);
         let outer = launcher_command(&encode_command(&inner), &log);
         let mut c = std::process::Command::new("powershell");
-        c.args(["-NoProfile", "-NonInteractive", "-Command", &outer]).stdin(std::process::Stdio::null());
+        c.args(["-NoProfile", "-NonInteractive", "-Command", &outer])
+            .stdin(std::process::Stdio::null());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             c.creation_flags(0x0800_0000);
         }
-        let out = c.output().map_err(|e| format!("启动 PowerShell 失败：{e}"))?;
+        let out = c
+            .output()
+            .map_err(|e| format!("启动 PowerShell 失败：{e}"))?;
         let text = std::fs::read_to_string(&log).ok();
         install_outcome(out.status.code(), text.as_deref(), &log)
     })
@@ -393,7 +469,10 @@ fn encode_command(cmd: &str) -> String {
     let bytes: Vec<u8> = cmd.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
         for i in 0..4 {
             if i <= chunk.len() {
                 out.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
@@ -407,7 +486,11 @@ fn encode_command(cmd: &str) -> String {
 
 /// 安装结果：日志里有“ERROR: …”就报它（脚本会写清是哪一步、什么原因）
 fn install_outcome(code: Option<i32>, log_text: Option<&str>, log: &Path) -> Result<(), String> {
-    let err = log_text.and_then(|t| t.lines().rev().find_map(|l| l.trim().strip_prefix("ERROR: ").map(str::to_string)));
+    let err = log_text.and_then(|t| {
+        t.lines()
+            .rev()
+            .find_map(|l| l.trim().strip_prefix("ERROR: ").map(str::to_string))
+    });
     match (code, err) {
         (Some(1223), _) => Err("已取消：需要管理员权限".to_string()),
         (_, Some(e)) => Err(format!("插件安装失败：{e}")),
@@ -444,13 +527,17 @@ pub fn open_location(app: AppHandle, what: String) -> Result<(), String> {
     if !p.exists() {
         return Err(format!("{} 不存在", p.display()));
     }
-    app.opener().open_path(p.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+    app.opener()
+        .open_path(p.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
 }
 
 /// 在资源管理器里选中
 #[tauri::command]
 pub fn reveal(app: AppHandle, path: String) -> Result<(), String> {
-    app.opener().reveal_item_in_dir(&path).map_err(|e| e.to_string())
+    app.opener()
+        .reveal_item_in_dir(&path)
+        .map_err(|e| e.to_string())
 }
 
 /// 用默认播放器打开导出的视频（只允许视频和 GIF）
@@ -463,7 +550,9 @@ pub fn open_media(app: AppHandle, path: String) -> Result<(), String> {
     if !ok {
         return Err("仅支持打开导出的视频".into());
     }
-    app.opener().open_path(path, None::<&str>).map_err(|e| e.to_string())
+    app.opener()
+        .open_path(path, None::<&str>)
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -478,12 +567,30 @@ mod tests {
 
     #[test]
     fn paths_are_single_quoted() {
-        assert_eq!(ps_quote(Path::new(r"C:\Users\O'Neil\Lapsit")), r"'C:\Users\O''Neil\Lapsit'");
-        assert_eq!(ps_quote(Path::new(r"\\?\D:\a\ps-plugin")), r"'D:\a\ps-plugin'");
-        assert_eq!(ps_quote(Path::new(r"\\?\UNC\nas\share\x")), r"'\\nas\share\x'");
-        let cmd = elevated_command(Path::new(r"C:\L\ps-plugin\install-sideload.ps1"), Path::new(r"C:\L\ps-plugin"), Path::new(r"C:\L\lapsit-recorder.exe"), Path::new(r"C:\D\log.txt"));
-        assert!(cmd.contains(r"-Source 'C:\L\ps-plugin' -Recorder 'C:\L\lapsit-recorder.exe' -Log 'C:\D\log.txt'"));
-        assert!(launcher_command("QUJD", Path::new(r"C:\D\log.txt")).contains("-EncodedCommand QUJD'"));
+        assert_eq!(
+            ps_quote(Path::new(r"C:\Users\O'Neil\Lapsit")),
+            r"'C:\Users\O''Neil\Lapsit'"
+        );
+        assert_eq!(
+            ps_quote(Path::new(r"\\?\D:\a\ps-plugin")),
+            r"'D:\a\ps-plugin'"
+        );
+        assert_eq!(
+            ps_quote(Path::new(r"\\?\UNC\nas\share\x")),
+            r"'\\nas\share\x'"
+        );
+        let cmd = elevated_command(
+            Path::new(r"C:\L\ps-plugin\install-sideload.ps1"),
+            Path::new(r"C:\L\ps-plugin"),
+            Path::new(r"C:\L\lapsit-recorder.exe"),
+            Path::new(r"C:\D\log.txt"),
+        );
+        assert!(cmd.contains(
+            r"-Source 'C:\L\ps-plugin' -Recorder 'C:\L\lapsit-recorder.exe' -Log 'C:\D\log.txt'"
+        ));
+        assert!(
+            launcher_command("QUJD", Path::new(r"C:\D\log.txt")).contains("-EncodedCommand QUJD'")
+        );
     }
 
     /// 在 Windows 上真的跑一遍应用的安装命令（提权、脚本当文本运行、写日志、带回退出码）。
@@ -494,24 +601,40 @@ mod tests {
         if std::env::var_os("LAPSIT_TEST_PLUGIN_INSTALL").is_none() {
             return;
         }
-        let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ps-plugin").canonicalize().unwrap();
+        let plugin = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ps-plugin")
+            .canonicalize()
+            .unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let recorder = tmp.path().join("lapsit-recorder.exe");
         std::fs::write(&recorder, b"x").unwrap();
         let run = |source: &Path, log: &Path| {
-            let inner = elevated_command(&plugin.join("install-sideload.ps1"), source, &recorder, log);
+            let inner =
+                elevated_command(&plugin.join("install-sideload.ps1"), source, &recorder, log);
             let out = std::process::Command::new("powershell")
-                .args(["-NoProfile", "-NonInteractive", "-Command", &launcher_command(&encode_command(&inner), log)])
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    &launcher_command(&encode_command(&inner), log),
+                ])
                 .output()
                 .unwrap();
-            (out.status.code(), std::fs::read_to_string(log).unwrap_or_default())
+            (
+                out.status.code(),
+                std::fs::read_to_string(log).unwrap_or_default(),
+            )
         };
 
         let log = tmp.path().join("ok.log");
         let (code, text) = run(&plugin, &log);
         assert_eq!(install_outcome(code, Some(&text), &log), Ok(()), "{text}");
         assert!(text.contains("已登记到"), "{text}");
-        let ps_json = std::fs::read_to_string(Path::new(&std::env::var("ProgramData").unwrap()).join(r"Adobe\UXP\PluginsInfo\v1\PS.json")).unwrap();
+        let ps_json = std::fs::read_to_string(
+            Path::new(&std::env::var("ProgramData").unwrap())
+                .join(r"Adobe\UXP\PluginsInfo\v1\PS.json"),
+        )
+        .unwrap();
         assert!(ps_json.contains("com.artikit.lapsit"), "{ps_json}");
 
         // 插件文件不在：报出是哪一步
@@ -520,27 +643,63 @@ mod tests {
         let log = tmp.path().join("fail.log");
         let (code, text) = run(&empty, &log);
         let err = install_outcome(code, Some(&text), &log).unwrap_err();
-        assert!(err.starts_with("插件安装失败：读取插件文件时出错："), "{err}\n{text}");
+        assert!(
+            err.starts_with("插件安装失败：读取插件文件时出错："),
+            "{err}\n{text}"
+        );
     }
 
     #[test]
     fn picks_supported_photoshop_versions() {
         // 正斜杠：两个平台都认作分隔符
-        let dirs = ["C:/Program Files/Adobe/Adobe Photoshop 2022", "C:/Program Files/Adobe/Adobe Photoshop 2025", "D:/Apps/Adobe Photoshop 2023", "C:/Program Files/Adobe/Adobe Photoshop (Beta)", "C:/Program Files/Adobe/Adobe Illustrator 2025", "C:/Program Files/Adobe/Adobe Photoshop 2025"];
+        let dirs = [
+            "C:/Program Files/Adobe/Adobe Photoshop 2022",
+            "C:/Program Files/Adobe/Adobe Photoshop 2025",
+            "D:/Apps/Adobe Photoshop 2023",
+            "C:/Program Files/Adobe/Adobe Photoshop (Beta)",
+            "C:/Program Files/Adobe/Adobe Illustrator 2025",
+            "C:/Program Files/Adobe/Adobe Photoshop 2025",
+        ];
         let got = supported_photoshop(dirs.iter().map(PathBuf::from));
-        assert_eq!(got, ["Adobe Photoshop (Beta)", "Adobe Photoshop 2025", "Adobe Photoshop 2023"]);
-        assert!(supported_photoshop([PathBuf::from("C:/Adobe/Adobe Photoshop CC 2019")]).is_empty());
+        assert_eq!(
+            got,
+            [
+                "Adobe Photoshop (Beta)",
+                "Adobe Photoshop 2025",
+                "Adobe Photoshop 2023"
+            ]
+        );
+        assert!(
+            supported_photoshop([PathBuf::from("C:/Adobe/Adobe Photoshop CC 2019")]).is_empty()
+        );
     }
 
     #[test]
     fn outcome_reports_the_script_error() {
         let log = Path::new(r"C:\D\ps-plugin-install.log");
-        assert_eq!(install_outcome(Some(0), Some("已复制到 X\r\n已登记到 Y\r\n"), log), Ok(()));
-        assert_eq!(install_outcome(Some(1223), None, log), Err("已取消：需要管理员权限".into()));
+        assert_eq!(
+            install_outcome(Some(0), Some("已复制到 X\r\n已登记到 Y\r\n"), log),
+            Ok(())
+        );
+        assert_eq!(
+            install_outcome(Some(1223), None, log),
+            Err("已取消：需要管理员权限".into())
+        );
         let text = "已复制到 X\r\nERROR: 登记到 C:\\ProgramData\\PS.json 时出错：拒绝访问。（第 60 行）\r\n";
-        assert_eq!(install_outcome(Some(1), Some(text), log), Err("插件安装失败：登记到 C:\\ProgramData\\PS.json 时出错：拒绝访问。（第 60 行）".into()));
+        assert_eq!(
+            install_outcome(Some(1), Some(text), log),
+            Err(
+                "插件安装失败：登记到 C:\\ProgramData\\PS.json 时出错：拒绝访问。（第 60 行）"
+                    .into()
+            )
+        );
         let e = install_outcome(Some(-1), None, log).unwrap_err();
-        assert!(e.contains("退出码 -1") && e.contains("ps-plugin-install.log"), "{e}");
-        assert!(install_outcome(None, None, log).unwrap_err().contains("退出码 无"));
+        assert!(
+            e.contains("退出码 -1") && e.contains("ps-plugin-install.log"),
+            "{e}"
+        );
+        assert!(install_outcome(None, None, log)
+            .unwrap_err()
+            .contains("退出码 无"));
     }
 }

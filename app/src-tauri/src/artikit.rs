@@ -20,7 +20,11 @@ pub fn quick_request(args: &[String]) -> Option<Request> {
         "--pause" => Some(Request::Pause),
         "--resume" => Some(Request::Resume),
         "--stop" => Some(Request::Stop),
-        "--start" => Some(Request::Start { binding: None, window: None, documents: None }),
+        "--start" => Some(Request::Start {
+            binding: None,
+            window: None,
+            documents: None,
+        }),
         _ => None,
     })
 }
@@ -40,13 +44,19 @@ pub fn parse_link(args: &[String]) -> Option<Link> {
             && !p[1].is_empty()
             && p[1].len() <= 64
             && p[1].bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
-        ok.then(|| Link { artwork: p[1].clone() })
+        ok.then(|| Link {
+            artwork: p[1].clone(),
+        })
     })
 }
 
 pub fn register(app: &AppHandle) {
-    let Some(root) = lapsit_recorder::artikit::root() else { return };
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Some(root) = lapsit_recorder::artikit::root() else {
+        return;
+    };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
     let reg = serde_json::json!({
         "id": ID,
         "name": "Lapsit",
@@ -84,7 +94,10 @@ pub fn on_second_instance(app: &AppHandle, argv: Vec<String>) {
         Some(link) => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = crate::windows::open_window(app, "artwork".into(), Some(link.artwork), None).await {
+                if let Err(e) =
+                    crate::windows::open_window(app, "artwork".into(), Some(link.artwork), None)
+                        .await
+                {
                     eprintln!("[lapsit] 打开作品窗口失败：{e}");
                 }
             });
@@ -110,7 +123,12 @@ mod tests {
     fn args() {
         assert_eq!(quick_request(&v(&["--pause"])), Some(Request::Pause));
         assert_eq!(quick_request(&v(&["--open-artwork", "x"])), None);
-        assert_eq!(parse_link(&v(&["--open-artwork", "0123abcd"])), Some(Link { artwork: "0123abcd".into() }));
+        assert_eq!(
+            parse_link(&v(&["--open-artwork", "0123abcd"])),
+            Some(Link {
+                artwork: "0123abcd".into()
+            })
+        );
         assert_eq!(parse_link(&v(&["--open-artwork", "../x"])), None);
         assert_eq!(parse_link(&v(&["--open-artwork"])), None);
     }
