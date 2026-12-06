@@ -100,7 +100,8 @@ pub struct Status {
     pub app: Option<String>,
     pub artwork: Option<ArtworkRef>,
     pub session_id: Option<String>,
-    /// 画面来源：`window`（窗口捕获）、`ps-plugin`（PS 插件读的画布）。旧版录制服务没有这个字段。
+    /// 画面来源：`window`（窗口捕获）、`ps-plugin`（PS 插件读的画布）、`krita-plugin`（Krita 插件读的画布）、
+    /// `sai-canvas`（SAI 内存读取）。旧版录制服务没有这个字段。
     #[serde(default)]
     pub source: Option<String>,
     /// 这次会话的开始时间（Unix 毫秒）。

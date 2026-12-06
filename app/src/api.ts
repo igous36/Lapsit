@@ -172,7 +172,7 @@ export interface Config {
   jpeg_quality: number;
   max_edge: number;
   capture_interval_ms: number;
-  plugin: { enabled: boolean; port: number; max_edge: number };
+  plugin: { enabled: boolean; port: number; max_edge: number; krita_port?: number; krita_pace?: KritaPace };
   exit_after_idle_secs: number;
   [k: string]: unknown;
 }
@@ -204,6 +204,21 @@ export interface PluginStatus {
   photoshop: string[];
 }
 
+/** Krita 插件读画布的时机 */
+export type KritaPace = 'smooth' | 'balanced' | 'frames';
+
+export interface KritaPluginStatus {
+  available: boolean;
+  installed: 'none' | 'current' | 'outdated';
+  version: string | null;
+  installedVersion: string | null;
+  /** 已在 Krita 设置中启用 */
+  enabled: boolean;
+  /** 本机装了（或用过）Krita */
+  krita: boolean;
+  running: boolean;
+}
+
 export interface Prefs {
   ffmpegPath: string | null;
   closeToTray: boolean;
@@ -212,6 +227,8 @@ export interface Prefs {
   exportDir: string | null;
   /** 启动时提示安装插件，用户选“暂不安装”时的插件版本 */
   pluginPromptDismissed: string | null;
+  /** 同上，Krita 插件 */
+  kritaPromptDismissed?: string | null;
   /** 主窗口置顶 */
   alwaysOnTop: boolean;
   /** 上次是深色（新窗口的底色） */
@@ -315,6 +332,8 @@ export const api = {
   setAutostart: (on: boolean) => invoke<void>('autostart_set', { on }),
   pluginStatus: () => invoke<PluginStatus>('ps_plugin_status'),
   installPlugin: () => invoke<void>('ps_plugin_install'),
+  kritaPluginStatus: () => invoke<KritaPluginStatus>('krita_plugin_status'),
+  installKritaPlugin: () => invoke<void>('krita_plugin_install'),
   openLocation: (what: 'data' | 'store' | 'log' | 'ffmpeg' | 'plugin' | 'plugin-log' | 'export') => invoke<void>('open_location', { what }),
   reveal: (path: string) => invoke<void>('reveal', { path }),
   openMedia: (path: string) => invoke<void>('open_media', { path }),

@@ -174,9 +174,9 @@ fn select(frames: &[&StoredFrame], k: usize, density: f64) -> Vec<usize> {
 /// PS 插件直接读画布的会话来源名。
 pub const CANVAS_SOURCE: &str = "ps-plugin";
 
-/// 直接读画布（不是窗口截图）的来源：PS 插件、SAI 内存读取。
+/// 直接读画布（不是窗口截图）的来源：PS 插件、Krita 插件、SAI 内存读取。
 pub fn is_canvas_source(source: &str) -> bool {
-    matches!(source, "ps-plugin" | "sai-canvas")
+    matches!(source, "ps-plugin" | "krita-plugin" | "sai-canvas")
 }
 
 pub fn plan(all: &[StoredFrame], opts: &ExportOptions) -> Result<RenderPlan, PlanError> {

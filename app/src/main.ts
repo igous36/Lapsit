@@ -7,7 +7,7 @@ import './styles.css';
 import { api, errText, inTauri, listen, useMock, type ArtworkSummary } from './api';
 import { el } from './dom';
 import { toast } from './overlay';
-import { offerPluginInstall } from './plugin';
+import { offerKritaPluginInstall, offerPluginInstall } from './plugin';
 import { initRecorder } from './recorder';
 import { Strip, notifyLibraryChanged } from './strip';
 import { initTheme, onThemeChange } from './theme';
@@ -16,6 +16,7 @@ import { DetailView } from './views/detail';
 import { pickCrop } from './views/crop';
 import { SettingsView } from './views/settings';
 import { saveConfig } from './config';
+import { LAPSIT, markSvg } from './wordmark';
 import { closeSelf, openArtwork, takeSettingsSection, windowKind, winbar } from './windows';
 
 export interface View {
@@ -48,7 +49,8 @@ async function main(): Promise<void> {
     strip.writeWordmark();
     initUpdates();
     // 装了 Photoshop 却没装插件（首次安装后第一次打开、或插件随更新有了新版本）：提示安装
-    window.setTimeout(() => void offerPluginInstall(), 1200);
+    // Krita 同理（两个提示依次弹，不叠在一起）
+    window.setTimeout(() => void offerPluginInstall().then(() => offerKritaPluginInstall()), 1200);
     // Artikit 小组件带 --open-artwork 打开时，直接开那张作品的窗口
     const link = await api.takeLink().catch(() => null);
     if (link) openArtwork(link.artwork);
@@ -57,7 +59,7 @@ async function main(): Promise<void> {
 
   if (kind.kind === 'settings') {
     const view = new SettingsView();
-    app.append(el('div', { class: 'win' }, [winbar('设置', { maximize: true }), el('main', { class: 'win__body' }, [view.root])]));
+    app.append(el('div', { class: 'win win--settings' }, [winbar(el('span', { class: 'wordmark' }, [markSvg(LAPSIT, 22, 'wordmark__mark')]), { maximize: true }), el('main', { class: 'win__body' }, [view.root])]));
     view.show();
     const sec = takeSettingsSection();
     if (sec) view.scrollTo(sec);

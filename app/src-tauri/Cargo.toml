@@ -1,6 +1,6 @@
 [package]
 name = "lapsit-app"
-version = "0.2.3"
+version = "0.2.4"
 description = "Lapsit：画画时在后台录延时，画完导出视频"
 edition = "2021"
 license = "GPL-3.0-or-later"
