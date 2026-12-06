@@ -16,6 +16,7 @@ import { DetailView } from './views/detail';
 import { pickCrop } from './views/crop';
 import { SettingsView } from './views/settings';
 import { saveConfig } from './config';
+import { LAPSIT, markSvg } from './wordmark';
 import { closeSelf, openArtwork, takeSettingsSection, windowKind, winbar } from './windows';
 
 export interface View {
@@ -58,7 +59,7 @@ async function main(): Promise<void> {
 
   if (kind.kind === 'settings') {
     const view = new SettingsView();
-    app.append(el('div', { class: 'win win--settings' }, [winbar('Lapsit', { maximize: true }), el('main', { class: 'win__body' }, [view.root])]));
+    app.append(el('div', { class: 'win win--settings' }, [winbar(el('span', { class: 'wordmark' }, [markSvg(LAPSIT, 22, 'wordmark__mark')]), { maximize: true }), el('main', { class: 'win__body' }, [view.root])]));
     view.show();
     const sec = takeSettingsSection();
     if (sec) view.scrollTo(sec);
