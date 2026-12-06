@@ -2,7 +2,7 @@
 // 绑定的绘画软件在主窗口的“绘画软件”页，这里不重复。
 
 import { api, errText, type Config, type ConfigView, type ExportDir, type FfmpegInfo, type PluginStatus, type Prefs } from '../api';
-import { button, el, I, segmented, select, toggle } from '../dom';
+import { button, el, I, segmented, select, svgIcon, toggle } from '../dom';
 import { appName, bytes } from '../format';
 import { confirmDialog, toast } from '../overlay';
 import { current as recorderNow, subscribe } from '../recorder';
@@ -277,7 +277,7 @@ export class SettingsView implements View {
     const renderChips = () => {
       chips.replaceChildren(
         ...this.cfg.blocked_apps.map((p, i) => {
-          const x = el('button', { type: 'button', class: 'chip chip--removable', 'aria-label': `移除 ${p}` }, [appName(p), el('span', { 'aria-hidden': 'true' }, ['×'])]);
+          const x = el('button', { type: 'button', class: 'chip chip--removable', 'aria-label': `移除 ${p}` }, [appName(p), svgIcon(I.close, 12)]);
           x.addEventListener('click', () => {
             this.cfg.blocked_apps.splice(i, 1);
             this.commit();
