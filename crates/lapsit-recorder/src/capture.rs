@@ -14,13 +14,13 @@ pub trait CaptureBackend: Send {
         -> anyhow::Result<Box<dyn CaptureSession>>;
     /// 告诉捕获层现在录的是哪个文档。PS 插件据此只取这张画，切到别的画布时不再发帧。
     fn set_document(&self, _document: Option<&DocRef>) {}
-    /// 软件里现在打开的文档（PS 插件连着时由插件上报）；不知道时返回 `None`。
-    fn documents(&self) -> Option<OpenDocuments> {
+    /// 这个软件里现在打开的文档（PS、Krita 插件连着时由插件上报）；不知道时返回 `None`。
+    fn documents(&self, _process: &str) -> Option<OpenDocuments> {
         None
     }
 }
 
-/// PS 里打开的文档，插件上报的。
+/// 软件里打开的文档，插件上报的。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OpenDocuments {
     /// 当前激活的文档 ID。

@@ -35,6 +35,8 @@ Artikit 的延时录制模块：画画时在后台安静地录，只存画面有
   从窗口标题认出是哪张画，换文档自动换作品，关掉窗口自动结束。
 - Photoshop 插件（`ps-plugin/`）：装上以后录 PS 时直接读画布的合成图，只有画布本身，不带界面，缩放、平移也不影响；
   插件没连上时自动退回窗口录制。
+- Krita 插件（`krita-plugin/`）：装上以后录 Krita 时直接读画布的合成图，缩放、旋转、翻转视图都不影响；
+  插件没连上时自动退回窗口录制。在 Lapsit 的“设置 → Krita 插件”里一键安装（先关掉 Krita，不需要管理员权限）。
 - SAI：录 SAI2（和 SAI1）时直接从 SAI 进程内存里读画布，同样只有画布本身，缩放、旋转、翻转视图都不影响。
   做法和内存布局来自 cromachina 的 [art-timelapse](https://github.com/cromachina/art-timelapse)（GPL-3.0），按 exe 的 MD5 认版本；
   版本不在适配表里、或者读出来的数据不对时，自动退回窗口录制，日志里记下 exe 的 MD5。
@@ -127,7 +129,7 @@ Photoshop 不是用 Creative Cloud 装的话，上面两种都会失败（找不
 拒绝了确认框也没关系，面板上有“启动录制服务”按钮。
 
 设置在 `%LOCALAPPDATA%\Artikit\Lapsit\config.json`：帧仓库位置 `store_dir`、绑定的软件和画布区域 `bindings[].crop`
-（相对窗口的 0–1 坐标，不设就录整个窗口）、空闲多久暂停、黑名单应用、插件 `plugin.enabled` / `plugin.max_edge`（插件取图的长边上限，默认 3072）等。
+（相对窗口的 0–1 坐标，不设就录整个窗口）、空闲多久暂停、黑名单应用、插件 `plugin.enabled` / `plugin.max_edge`（插件取图的长边上限，默认 3072，PS 和 Krita 插件共用）/ `plugin.krita_port`（默认 47811）等。
 
 同一个软件开着多张画时，自动录制默认选前台的那张，之后每张画各录进自己的作品。
 也可以只录选定的几张：桌面应用在主窗口点“开始录制”或“录制范围”时勾选，命令行用 `lapsit start --doc`。
@@ -139,6 +141,7 @@ Photoshop 不是用 Creative Cloud 装的话，上面两种都会失败（找不
 cargo test --workspace          # 有 ffmpeg 时会跑真实导出的端到端测试；有 Node 22+ 时会让插件代码连真的录制服务
 cd app && npm test && cd src-tauri && cargo test   # 应用：前端单测、后端单测
 node --test ps-plugin/test/lapsit.test.js   # 插件逻辑的单测
+python -m unittest discover -s krita-plugin/test   # Krita 插件逻辑的单测
 cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc   # 在 Linux 上也能检查 Windows 代码
 ```
 

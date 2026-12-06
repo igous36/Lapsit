@@ -46,6 +46,12 @@
       "../../ps-plugin/lapsit.js": "ps-plugin/lapsit.js",
       "../../ps-plugin/install-sideload.ps1": "ps-plugin/install-sideload.ps1",
       "../../ps-plugin/icons/": "ps-plugin/icons/",
+      "../../krita-plugin/lapsit.desktop": "krita-plugin/lapsit.desktop",
+      "../../krita-plugin/lapsit/__init__.py": "krita-plugin/lapsit/__init__.py",
+      "../../krita-plugin/lapsit/core.py": "krita-plugin/lapsit/core.py",
+      "../../krita-plugin/lapsit/extension.py": "krita-plugin/lapsit/extension.py",
+      "../../krita-plugin/lapsit/ws.py": "krita-plugin/lapsit/ws.py",
+      "../../krita-plugin/lapsit/Manual.html": "krita-plugin/lapsit/Manual.html",
       "../../LICENSE": "LICENSE.txt"
     },
     "icon": [

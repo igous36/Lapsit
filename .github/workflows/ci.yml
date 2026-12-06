@@ -26,6 +26,7 @@ jobs:
         with:
           node-version: 22
       - run: node --test ps-plugin/test/lapsit.test.js
+      - run: python3 -m unittest discover -s krita-plugin/test
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - name: Package the Photoshop plugin
