@@ -39,8 +39,15 @@ fn summarize(store: &Store, a: &ArtworkMeta) -> Result<ArtworkSummary, String> {
     let frames = store.frames(&a.id).map_err(|e| e.to_string())?;
     let has_canvas = frames.iter().any(|f| is_canvas(&f.source));
     let has_window = frames.iter().any(|f| !is_canvas(&f.source));
-    let cover: Option<&StoredFrame> = frames.iter().rev().find(|f| !has_canvas || is_canvas(&f.source));
-    let last_ms = sessions.iter().map(|s| s.ended_ms.unwrap_or(s.started_ms)).max().unwrap_or(a.created_ms);
+    let cover: Option<&StoredFrame> = frames
+        .iter()
+        .rev()
+        .find(|f| !has_canvas || is_canvas(&f.source));
+    let last_ms = sessions
+        .iter()
+        .map(|s| s.ended_ms.unwrap_or(s.started_ms))
+        .max()
+        .unwrap_or(a.created_ms);
     Ok(ArtworkSummary {
         id: a.id.clone(),
         name: a.name.clone(),
@@ -49,7 +56,11 @@ fn summarize(store: &Store, a: &ArtworkMeta) -> Result<ArtworkSummary, String> {
         last_ms: last_ms.max(frames.last().map(|f| f.t_ms).unwrap_or(0)),
         sessions: sessions.len(),
         frames: frames.len(),
-        active_ms: frames.last().map(|f| f.active_ms).unwrap_or(0).max(sessions.iter().map(|s| s.active_ms).sum()),
+        active_ms: frames
+            .last()
+            .map(|f| f.active_ms)
+            .unwrap_or(0)
+            .max(sessions.iter().map(|s| s.active_ms).sum()),
         bytes: store.usage_bytes(&a.id).unwrap_or(0),
         cover: cover.map(|f| f.thumb_path.to_string_lossy().into_owned()),
         width: cover.map(|f| f.width).unwrap_or(0),
@@ -62,7 +73,9 @@ fn summarize(store: &Store, a: &ArtworkMeta) -> Result<ArtworkSummary, String> {
 #[tauri::command]
 pub async fn library_list(app: AppHandle) -> Result<Vec<ArtworkSummary>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(store) = paths::open_store()? else { return Ok(Vec::new()) };
+        let Some(store) = paths::open_store()? else {
+            return Ok(Vec::new());
+        };
         assets::allow_store(&app, store.root());
         let mut out = Vec::new();
         for a in store.artworks().map_err(|e| e.to_string())? {
@@ -129,7 +142,10 @@ pub async fn artwork_detail(app: AppHandle, id: String) -> Result<ArtworkDetail,
         let rows = frames
             .iter()
             .map(|f| FrameRow {
-                s: sessions.iter().position(|s| s.id == f.session_id).unwrap_or(0),
+                s: sessions
+                    .iter()
+                    .position(|s| s.id == f.session_id)
+                    .unwrap_or(0),
                 q: f.seq,
                 t: f.t_ms,
                 a: f.active_ms,
@@ -146,7 +162,12 @@ pub async fn artwork_detail(app: AppHandle, id: String) -> Result<ArtworkDetail,
                 meta: s,
             })
             .collect();
-        Ok(ArtworkDetail { summary, sessions, frames: rows, sep: std::path::MAIN_SEPARATOR_STR })
+        Ok(ArtworkDetail {
+            summary,
+            sessions,
+            frames: rows,
+            sep: std::path::MAIN_SEPARATOR_STR,
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -159,29 +180,42 @@ fn writable_store() -> Result<Store, String> {
 #[tauri::command]
 pub fn artwork_rename(id: String, name: String) -> Result<String, String> {
     let store = writable_store()?;
-    store.rename_artwork(&id, &name).map(|m| m.name).map_err(|e| e.to_string())
+    store
+        .rename_artwork(&id, &name)
+        .map(|m| m.name)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn artwork_delete(app: AppHandle, id: String) -> Result<(), String> {
     recorder::ensure_not_recording(&app, &id)?;
-    tauri::async_runtime::spawn_blocking(move || writable_store()?.delete_artwork(&id).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        writable_store()?
+            .delete_artwork(&id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn artwork_merge(app: AppHandle, src: String, dst: String) -> Result<usize, String> {
     recorder::ensure_not_recording(&app, &src)?;
-    tauri::async_runtime::spawn_blocking(move || writable_store()?.merge_artworks(&src, &dst).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        writable_store()?
+            .merge_artworks(&src, &dst)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn session_delete(artwork_id: String, session_id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        writable_store()?.delete_session(&artwork_id, &session_id).map_err(|e| e.to_string())
+        writable_store()?
+            .delete_session(&artwork_id, &session_id)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -198,9 +232,14 @@ pub struct CropPreview {
 
 /// 画布区域框选用的底图：这个软件最近一次窗口录制的最后一帧（整窗、不裁剪时才是完整窗口）
 #[tauri::command]
-pub async fn binding_preview(app: AppHandle, process: String) -> Result<Option<CropPreview>, String> {
+pub async fn binding_preview(
+    app: AppHandle,
+    process: String,
+) -> Result<Option<CropPreview>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(store) = paths::open_store()? else { return Ok(None) };
+        let Some(store) = paths::open_store()? else {
+            return Ok(None);
+        };
         let mut best: Option<(StoredFrame, String)> = None;
         for a in store.artworks().map_err(|e| e.to_string())? {
             if !a.app.eq_ignore_ascii_case(&process) {
@@ -215,7 +254,12 @@ pub async fn binding_preview(app: AppHandle, process: String) -> Result<Option<C
         }
         Ok(best.map(|(f, name)| {
             assets::allow_file(&app, &f.path);
-            CropPreview { path: f.path.to_string_lossy().into_owned(), width: f.width, height: f.height, artwork: name }
+            CropPreview {
+                path: f.path.to_string_lossy().into_owned(),
+                width: f.width,
+                height: f.height,
+                artwork: name,
+            }
         }))
     })
     .await
@@ -226,7 +270,9 @@ pub async fn binding_preview(app: AppHandle, process: String) -> Result<Option<C
 #[tauri::command]
 pub async fn store_usage() -> Result<u64, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        let Some(store) = paths::open_store()? else { return Ok(0) };
+        let Some(store) = paths::open_store()? else {
+            return Ok(0);
+        };
         Ok(dir_size(&store.root().join("artworks")))
     })
     .await
@@ -234,7 +280,9 @@ pub async fn store_usage() -> Result<u64, String> {
 }
 
 pub fn dir_size(p: &Path) -> u64 {
-    let Ok(rd) = std::fs::read_dir(p) else { return 0 };
+    let Ok(rd) = std::fs::read_dir(p) else {
+        return 0;
+    };
     rd.flatten()
         .map(|e| match e.metadata() {
             Ok(m) if m.is_dir() => dir_size(&e.path()),

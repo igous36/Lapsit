@@ -16,13 +16,30 @@ struct Spec {
 }
 
 fn spec(kind: &str, arg: &str) -> Result<Spec, String> {
-    let ok_id = !arg.is_empty() && arg.len() <= 64 && arg.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
+    let ok_id = !arg.is_empty()
+        && arg.len() <= 64
+        && arg.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
     match kind {
-        "settings" => Ok(Spec { label: "settings".into(), title: "Lapsit 设置".into(), size: (760.0, 820.0), min: (600.0, 520.0) }),
-        "artwork" if ok_id => Ok(Spec { label: format!("art-{arg}"), title: "Lapsit".into(), size: (1080.0, 740.0), min: (760.0, 540.0) }),
+        "settings" => Ok(Spec {
+            label: "settings".into(),
+            title: "Lapsit 设置".into(),
+            size: (760.0, 820.0),
+            min: (600.0, 520.0),
+        }),
+        "artwork" if ok_id => Ok(Spec {
+            label: format!("art-{arg}"),
+            title: "Lapsit".into(),
+            size: (1080.0, 740.0),
+            min: (760.0, 540.0),
+        }),
         "crop" if !arg.is_empty() && arg.len() <= 260 => {
             let hex: String = arg.bytes().map(|b| format!("{b:02x}")).collect();
-            Ok(Spec { label: format!("crop-{hex}"), title: "画布区域".into(), size: (900.0, 700.0), min: (600.0, 480.0) })
+            Ok(Spec {
+                label: format!("crop-{hex}"),
+                title: "画布区域".into(),
+                size: (900.0, 700.0),
+                min: (600.0, 480.0),
+            })
         }
         _ => Err("未知窗口".into()),
     }
@@ -31,7 +48,12 @@ fn spec(kind: &str, arg: &str) -> Result<Spec, String> {
 /// 打开（或拿到前面）一个窗口。`section`：已经开着的设置窗口要滚到的分区（新开的窗口自己从 localStorage 读，见 src/windows.ts）
 // async：Windows 上在同步命令里建窗口会卡死（WebView2 要在另一个线程建）
 #[tauri::command]
-pub async fn open_window(app: AppHandle, kind: String, arg: Option<String>, section: Option<String>) -> Result<(), String> {
+pub async fn open_window(
+    app: AppHandle,
+    kind: String,
+    arg: Option<String>,
+    section: Option<String>,
+) -> Result<(), String> {
     let s = spec(&kind, arg.as_deref().unwrap_or(""))?;
     // 查有没有和新建要一起做：建一个 WebView2 窗口要近一秒，这期间再点一次会两边都看到“还没有”，各建一个
     let _guard = OPENING.lock().unwrap_or_else(|e| e.into_inner());
@@ -52,7 +74,11 @@ pub async fn open_window(app: AppHandle, kind: String, arg: Option<String>, sect
         .decorations(false)
         .shadow(true)
         .center()
-        .background_color(if dark { tauri::window::Color(0x1c, 0x1c, 0x1d, 0xff) } else { tauri::window::Color(0xd5, 0xd5, 0xd3, 0xff) })
+        .background_color(if dark {
+            tauri::window::Color(0x1c, 0x1c, 0x1d, 0xff)
+        } else {
+            tauri::window::Color(0xd5, 0xd5, 0xd3, 0xff)
+        })
         .build()
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -72,7 +98,11 @@ pub fn set_always_on_top(app: AppHandle, on: bool) -> Result<(), String> {
 /// 记下当前是深色还是浅色：新窗口和下次启动的主窗口用对应的底色，避免先闪一下浅灰
 #[tauri::command]
 pub fn set_dark_hint(app: AppHandle, dark: bool) -> Result<(), String> {
-    let color = if dark { tauri::window::Color(0x1c, 0x1c, 0x1d, 0xff) } else { tauri::window::Color(0xd5, 0xd5, 0xd3, 0xff) };
+    let color = if dark {
+        tauri::window::Color(0x1c, 0x1c, 0x1d, 0xff)
+    } else {
+        tauri::window::Color(0xd5, 0xd5, 0xd3, 0xff)
+    };
     for w in app.webview_windows().values() {
         let _ = w.set_background_color(Some(color));
     }
@@ -105,7 +135,10 @@ mod tests {
     fn labels_are_valid() {
         assert_eq!(spec("artwork", "a1b2-c3").unwrap().label, "art-a1b2-c3");
         assert!(spec("artwork", "../x").is_err());
-        assert_eq!(spec("crop", "sai2.exe").unwrap().label, "crop-736169322e657865");
+        assert_eq!(
+            spec("crop", "sai2.exe").unwrap().label,
+            "crop-736169322e657865"
+        );
         assert_eq!(spec("settings", "").unwrap().label, "settings");
         assert!(spec("other", "").is_err());
     }

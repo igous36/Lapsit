@@ -73,7 +73,13 @@ fn make_plan(req: &ExportRequest) -> Result<(RenderPlan, usize), String> {
 pub async fn export_estimate(req: ExportRequest) -> Result<Estimate, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let (p, total) = make_plan(&req)?;
-        Ok(Estimate { total, used: p.frames.len(), width: p.out_width, height: p.out_height, secs: p.total_secs })
+        Ok(Estimate {
+            total,
+            used: p.frames.len(),
+            width: p.out_width,
+            height: p.out_height,
+            secs: p.total_secs,
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -81,14 +87,21 @@ pub async fn export_estimate(req: ExportRequest) -> Result<Estimate, String> {
 
 /// 导出的默认文件夹：设置里指定的，没指定就是“视频\Lapsit”
 pub fn export_dir(app: &AppHandle) -> PathBuf {
-    match crate::prefs::load().export_dir.filter(|d| Path::new(d).is_absolute()) {
+    match crate::prefs::load()
+        .export_dir
+        .filter(|d| Path::new(d).is_absolute())
+    {
         Some(d) => PathBuf::from(d),
         None => default_export_dir(app),
     }
 }
 
 fn default_export_dir(app: &AppHandle) -> PathBuf {
-    app.path().video_dir().or_else(|_| app.path().download_dir()).unwrap_or_else(|_| std::env::temp_dir()).join("Lapsit")
+    app.path()
+        .video_dir()
+        .or_else(|_| app.path().download_dir())
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("Lapsit")
 }
 
 /// 设置页显示用：当前的导出文件夹，以及是不是自己指定的
@@ -101,8 +114,13 @@ pub struct ExportDir {
 
 #[tauri::command]
 pub fn export_dir_get(app: AppHandle) -> ExportDir {
-    let custom = crate::prefs::load().export_dir.is_some_and(|d| Path::new(&d).is_absolute());
-    ExportDir { path: export_dir(&app).display().to_string(), custom }
+    let custom = crate::prefs::load()
+        .export_dir
+        .is_some_and(|d| Path::new(&d).is_absolute());
+    ExportDir {
+        path: export_dir(&app).display().to_string(),
+        custom,
+    }
 }
 
 /// 默认的输出位置：“<导出文件夹>\<作品名>-<日期>.mp4”，重名自动加序号
@@ -114,9 +132,19 @@ pub fn export_default_path(app: AppHandle, name: String, format: Format) -> Stri
         .map(|(s, _)| s)
         .unwrap_or(&name)
         .chars()
-        .map(|c| if "\\/:*?\"<>|".contains(c) || c.is_control() { '_' } else { c })
+        .map(|c| {
+            if "\\/:*?\"<>|".contains(c) || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
-    let stem = if stem.trim().is_empty() { "lapsit".to_string() } else { stem.trim().to_string() };
+    let stem = if stem.trim().is_empty() {
+        "lapsit".to_string()
+    } else {
+        stem.trim().to_string()
+    };
     let ext = match format {
         Format::Mp4 => "mp4",
         Format::Gif => "gif",
@@ -154,7 +182,12 @@ struct Failed {
 }
 
 #[tauri::command]
-pub fn export_start(app: AppHandle, state: tauri::State<'_, ExportState>, req: ExportRequest, out: String) -> Result<(), String> {
+pub fn export_start(
+    app: AppHandle,
+    state: tauri::State<'_, ExportState>,
+    req: ExportRequest,
+    out: String,
+) -> Result<(), String> {
     let mut slot = state.cancel.lock().expect("锁");
     if slot.is_some() {
         return Err("已有导出任务正在进行".into());
@@ -194,7 +227,11 @@ pub fn export_start(app: AppHandle, state: tauri::State<'_, ExportState>, req: E
                     let bytes = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
                     let _ = app.emit(
                         "export-done",
-                        Done { path: out.to_string_lossy().into_owned(), encoder: enc.ffmpeg_name().into(), bytes },
+                        Done {
+                            path: out.to_string_lossy().into_owned(),
+                            encoder: enc.ffmpeg_name().into(),
+                            bytes,
+                        },
                     );
                 }
                 Err(message) => {

@@ -65,7 +65,9 @@ pub fn spawn_watcher(app: AppHandle) {
 
 /// 连上并读事件，直到断开。连上过返回 true
 fn watch_once(app: &AppHandle) -> bool {
-    let Ok(mut c) = Client::connect(SOCKET_NAME) else { return false };
+    let Ok(mut c) = Client::connect(SOCKET_NAME) else {
+        return false;
+    };
     let store_dir = match c.request(&Request::Subscribe) {
         Ok(Response::Status(s)) => {
             let dir = PathBuf::from(&s.store_dir);
@@ -78,7 +80,12 @@ fn watch_once(app: &AppHandle) -> bool {
     while let Ok(msg) = c.read_message() {
         match msg {
             Response::Event(Event::State(s)) => publish(app, Some(s)),
-            Response::Event(Event::FrameSaved { artwork_id, session_id, seq, t_ms }) => {
+            Response::Event(Event::FrameSaved {
+                artwork_id,
+                session_id,
+                seq,
+                t_ms,
+            }) => {
                 let thumb = store_dir
                     .join("artworks")
                     .join(&artwork_id)
@@ -93,7 +100,13 @@ fn watch_once(app: &AppHandle) -> bool {
                 }
                 let _ = app.emit(
                     "frame-saved",
-                    FrameSavedPayload { artwork_id, session_id, seq, t_ms, thumb: thumb.to_string_lossy().into_owned() },
+                    FrameSavedPayload {
+                        artwork_id,
+                        session_id,
+                        seq,
+                        t_ms,
+                        thumb: thumb.to_string_lossy().into_owned(),
+                    },
                 );
             }
             Response::Event(Event::SessionClosed { .. }) => {
@@ -149,7 +162,9 @@ pub fn launch() -> Result<(), String> {
     }
     let exe = paths::recorder_exe().ok_or("未找到 lapsit-recorder.exe，请重新安装 Lapsit")?;
     let mut cmd = std::process::Command::new(&exe);
-    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -157,7 +172,8 @@ pub fn launch() -> Result<(), String> {
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     }
-    cmd.spawn().map_err(|e| format!("启动录制服务失败（{}）：{e}", exe.display()))?;
+    cmd.spawn()
+        .map_err(|e| format!("启动录制服务失败（{}）：{e}", exe.display()))?;
     // 等它把 IPC 建好
     for _ in 0..40 {
         if is_running() {
@@ -189,7 +205,10 @@ pub fn recorder_snapshot(app: AppHandle) -> Snapshot {
     if let Some(s) = &status {
         crate::assets::allow_store(&app, &PathBuf::from(&s.store_dir));
     }
-    Snapshot { running: status.is_some(), status }
+    Snapshot {
+        running: status.is_some(),
+        status,
+    }
 }
 
 /// 控制请求：`{"cmd":"pause"}` 这样的 JSON，格式见 lapsit-core 的 protocol.rs
@@ -198,12 +217,16 @@ pub async fn recorder_call(req: Request) -> Result<Response, String> {
     if matches!(req, Request::Subscribe) {
         return Err("当前系统不支持".into());
     }
-    tauri::async_runtime::spawn_blocking(move || call(&req)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || call(&req))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn recorder_launch() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(launch).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(launch)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// 改了设置以后重启录制服务，让它读到新设置

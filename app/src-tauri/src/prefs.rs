@@ -25,7 +25,16 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { ffmpeg_path: None, close_to_tray: false, auto_update: true, export_dir: None, plugin_prompt_dismissed: None, krita_prompt_dismissed: None, always_on_top: false, dark_hint: false }
+        Prefs {
+            ffmpeg_path: None,
+            close_to_tray: false,
+            auto_update: true,
+            export_dir: None,
+            plugin_prompt_dismissed: None,
+            krita_prompt_dismissed: None,
+            always_on_top: false,
+            dark_hint: false,
+        }
     }
 }
 
@@ -34,7 +43,10 @@ fn path() -> std::path::PathBuf {
 }
 
 pub fn load() -> Prefs {
-    std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    std::fs::read(path())
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
 
 pub fn save(p: &Prefs) -> Result<(), String> {
