@@ -136,7 +136,7 @@ export class Strip {
     };
     const worksBtn = railBtn('works', I.grid, '作品');
     const appsBtn = railBtn('apps', I.brush, '绘画软件');
-    const setBtn = railBtn('settings', I.sliders, '设置');
+    const setBtn = railBtn('settings', I.settings, '设置');
     worksBtn.addEventListener('click', () => this.go('works'));
     appsBtn.addEventListener('click', () => this.go('apps'));
     setBtn.addEventListener('click', () => openSettings());
