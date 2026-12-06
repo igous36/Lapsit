@@ -306,6 +306,8 @@ export const api = {
   ffmpegSetPath: (path: string) => invoke<void>('ffmpeg_set_path', { path }),
   ffmpegDownload: () => invoke<string>('ffmpeg_download'),
 
+  /** 绘画软件的图标（从装着的 exe 里读出来的 PNG data URL），读不到是 null */
+  appIcon: (process: string) => invoke<string | null>('app_icon', { process }),
   config: () => invoke<ConfigView>('config_get'),
   saveConfig: (config: Config) => invoke<boolean>('config_set', { config }),
   moveStore: (newDir: string, moveExisting: boolean) => invoke<void>('store_move', { newDir, moveExisting }),

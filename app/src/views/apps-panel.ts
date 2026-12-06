@@ -7,6 +7,32 @@ import { toast } from '../overlay';
 import { onConfigChanged, saveConfig } from '../config';
 import { openCrop } from '../windows';
 
+/** 软件图标按进程名缓存（小写），切页、改设置重画时不闪 */
+const iconCache = new Map<string, Promise<string | null>>();
+
+function appIcon(process: string): Promise<string | null> {
+  const key = process.toLowerCase();
+  let p = iconCache.get(key);
+  if (!p) {
+    p = api.appIcon(process).catch(() => null);
+    iconCache.set(key, p);
+    // 没读到（软件还没装好、没开过）：下次打开这一页再试
+    void p.then((url) => url || iconCache.delete(key));
+  }
+  return p;
+}
+
+/** 行首的图标：先显示首字母，读到软件自己的图标再换上 */
+function iconBox(b: Binding): HTMLElement {
+  const box = el('div', { class: 'app-row__icon', 'aria-hidden': 'true' }, [b.name.slice(0, 1).toUpperCase()]);
+  void appIcon(b.process).then((url) => {
+    if (!url) return;
+    box.classList.add('has-image');
+    box.replaceChildren(el('img', { src: url, alt: '', draggable: 'false' }));
+  });
+  return box;
+}
+
 export class AppsPanel {
   readonly root = el('div', { class: 'panel panel--apps' });
   private list = el('div', { class: 'app-list' });
@@ -79,7 +105,7 @@ export class AppsPanel {
           this.commit();
         }, `${b.name} 自动开始录制`);
         return el('div', { class: 'app-row' }, [
-          el('div', { class: 'app-row__icon', 'aria-hidden': 'true' }, [b.name.slice(0, 1).toUpperCase()]),
+          iconBox(b),
           el('div', { class: 'app-row__text' }, [
             el('div', { class: 'app-row__name' }, [b.name]),
             el('div', { class: 'app-row__sub' }, [el('span', { class: 'mono' }, [b.process]), el('span', { class: 'app-row__sep' }, ['·']), crop]),
