@@ -79,7 +79,10 @@ fn is_app_name(s: &str) -> bool {
 
 /// 去掉标题里表示“未保存”的星号。
 fn strip_dirty_marks(s: &str) -> &str {
-    s.trim().trim_start_matches('*').trim_end_matches('*').trim()
+    let s = s.trim();
+    // SAI2 在没保存的改动后面加 " (*)"
+    let s = s.strip_suffix("(*)").unwrap_or(s).trim_end();
+    s.trim_start_matches('*').trim_end_matches('*').trim()
 }
 
 pub fn guess_from_title(process: &str, title: &str) -> Option<ArtworkGuess> {
@@ -170,6 +173,10 @@ mod tests {
         assert_eq!(key("sai2.exe", r"PaintTool SAI Ver.2 - [D:\art\sky.sai2]").as_deref(), Some("sky.sai2"));
         assert_eq!(key("sai2.exe", "PaintTool SAI Ver.2 (64bit) Alpha.2026.12.01 - 新建画布2").as_deref(), Some("新建画布2"));
         assert_eq!(key("sai2.exe", "PaintTool SAI Ver.2 (64bit) Alpha.2026.12.01"), None);
+        // 画了一笔以后标题多了 (*)，还是同一张
+        assert_eq!(key("sai2.exe", "PaintTool SAI Ver.2 (64bit) Alpha.2026.12.01 - 新建画布2 (*)").as_deref(), Some("新建画布2"));
+        assert_eq!(key("sai2.exe", r"PaintTool SAI Ver.2 (64bit) - [D:\art\sky.sai2] (*)").as_deref(), Some("sky.sai2"));
+        assert!(same_document("新建画布2 (*)", "新建画布2"));
     }
 
     #[test]
