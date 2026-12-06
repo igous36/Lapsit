@@ -125,6 +125,12 @@ const KNOWN: &[Known] = &[
         name: "SAI Ver.2 (64bit) Alpha.2026.11.29b",
         layout: Layout::V2 { session_offset: 0x487380, canvas: V2_ALPHA_2026_11 },
     },
+    // Lapsit 自己用 examples/sai_probe.rs 在真机上测出来的（art-timelapse 还没适配）：布局和 11.29b 一样
+    Known {
+        md5: "bc4ba07df704a8f6d9c52f04f5172f04",
+        name: "SAI Ver.2 (64bit) Alpha.2026.12.01",
+        layout: Layout::V2 { session_offset: 0x487380, canvas: V2_ALPHA_2026_11 },
+    },
 ];
 
 /// 按 exe 的 MD5（小写十六进制）找版本。
