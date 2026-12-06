@@ -111,19 +111,68 @@ class CoreTest(unittest.TestCase):
         f = w.frames()[0]
         self.assertEqual((f["width"], f["height"], f["components"], f["doc_id"], f["doc_title"]), (2, 1, 4, 7, "cat.kra"))
         self.assertEqual(w.conn.binaries[0], b"\x01\x02\x03\xff" * 2)
-        # 连续画：每笔都标记，但两次至少隔 2 秒；一直在画也照样按间隔取
-        for _ in range(25):
+        # 一直在画、两笔之间只空 200ms：不读（会卡正在画的那一笔）
+        for _ in range(15):
             lap.on_input()
             w.run(lap, 200)
-        self.assertEqual(len(w.frames()), 3)
-        # 停笔：最后一笔之后 300ms 内不取，等够了取一次，3 秒后再补读一次
-        n = len(w.frames())
-        w.run(lap, 2500)
-        self.assertEqual(len(w.frames()), n + 1)
+        self.assertEqual(len(w.frames()), 1)
+        # 停手：最后一笔之后 700ms 内不读（循环里已经过了 200ms），之后读一次，3 秒后再补读一次
+        w.run(lap, 400)
+        self.assertEqual(len(w.frames()), 1)
+        w.run(lap, 200)
+        self.assertEqual(len(w.frames()), 2)
         w.run(lap, 3000)
-        self.assertEqual(len(w.frames()), n + 2, "最后一次输入后 3 秒补读一次")
+        self.assertEqual(len(w.frames()), 3, "最后一次输入后 3 秒补读一次")
         w.run(lap, 10000)
-        self.assertEqual(len(w.frames()), n + 2, "没有新输入就不再读")
+        self.assertEqual(len(w.frames()), 3, "没有新输入就不再读")
+
+    def test_long_continuous_drawing_uses_gaps(self):
+        w = World()
+        lap = started(w, doc_title="cat.kra", doc_id=7)
+        w.run(lap, 3000)
+        n = len(w.frames())
+        # 一直画，每笔之间空 400ms：过了 6 秒才在空当里读，之后照常按间隔
+        for _ in range(30):
+            lap.on_input()
+            w.run(lap, 400)
+        got = len(w.frames()) - n
+        self.assertTrue(2 <= got <= 5, got)
+
+    def test_never_while_pointer_down(self):
+        w = World()
+        down = {"v": True}
+        env = w.env()
+        env["pointer_down"] = lambda: down["v"]
+        lap = Lapsit(env)
+        lap.tick()
+        w.send({"type": "state", "capturing": True})
+        w.run(lap, 5000)
+        self.assertEqual(w.frames(), [], "笔按着不读，连开始时那张也等松开")
+        down["v"] = False
+        w.run(lap, 100)
+        self.assertEqual(len(w.frames()), 1)
+
+    def test_async_snapshot_and_encode(self):
+        w = World()
+        env = w.env()
+        del env["grab"]
+        jobs = []
+        env["snapshot"] = lambda: "IMG"
+        env["encode"] = lambda snap, edge: (3, 1, 4, snap.encode() * 4)
+        env["spawn"] = jobs.append
+        lap = Lapsit(env)
+        lap.tick()
+        w.send({"type": "state", "capturing": True})
+        w.run(lap, 100)
+        self.assertEqual(len(jobs), 1, "主线程只取快照，其余交给后台")
+        self.assertEqual(w.frames(), [])
+        w.run(lap, 5000)
+        self.assertEqual(len(jobs), 1, "上一张没处理完不取下一张")
+        jobs[0]()
+        w.run(lap, 100)
+        self.assertEqual(len(w.frames()), 1)
+        self.assertEqual(w.conn.binaries[0], b"IMGIMGIMGIMG")
+        self.assertEqual(lap.status["sent"], 1)
 
     def test_waits_for_stroke_to_settle(self):
         w = World()
@@ -131,7 +180,7 @@ class CoreTest(unittest.TestCase):
         w.run(lap, 3000)
         n = len(w.frames())
         lap.on_input()
-        w.run(lap, 200)
+        w.run(lap, 600)
         self.assertEqual(len(w.frames()), n)
         w.run(lap, 200)
         self.assertEqual(len(w.frames()), n + 1)

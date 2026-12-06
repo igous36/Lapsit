@@ -3,18 +3,26 @@
 不碰 Krita 和 Qt：Krita 的部分从 env 传进来（见 extension.py），这样能在普通 Python 里测（test/test_core.py）。
 所有方法都在 Krita 的主线程里调；网络读线程只往队列里放消息，由 tick() 取出来处理。
 
-什么时候取图（和 PS 插件一样的节奏）：
+什么时候取图：
 - 用户在 Krita 里松开鼠标、抬笔、松开按键（落笔、撤销、菜单命令、图层面板里的操作都会有）→ 标记“画面可能变了”；
-- 标记后至少等 300ms 让这一笔画完，两次之间至少隔录制服务给的 min_interval_ms；一直在画也按这个间隔取；
+- 笔按着（鼠标键、数位笔压着）时绝不读，读画布要占 Krita 主线程，正在画的那一笔会卡；
+- 停手（最后一次松开）至少 QUIET_MS 再读，两次之间至少隔录制服务给的 min_interval_ms；
+  一直不停地画、标记超过 MAX_DEFER_MS 时，只等 SETTLE_MS 的空当就读，免得长时间一帧都没有；
 - 滤镜、变换这类点了之后要算一会儿的操作，最后一次输入后 3 秒再读一次；
 - 换了当前文档、刚开始录或刚恢复时马上读一张。
 画面没变的帧由录制服务的变化门丢掉，这里不比较画面。
+
+主线程上只做必须在主线程做的那一步（env.snapshot：从 Krita 取合成图），缩放、转格式、发送都在后台线程（env.encode），
+不占 Krita 的界面线程。同时最多一张在后台处理。
 """
 
 import json
 import queue
+import threading
 
 SETTLE_MS = 300
+QUIET_MS = 700
+MAX_DEFER_MS = 6000
 FOLLOW_UP_MS = 3000
 RETRY_START_MS = 2000
 RETRY_MAX_MS = 15000
@@ -26,7 +34,9 @@ class Lapsit:
     now() -> 毫秒
     active_doc() -> {"id": int, "title": str} 或 None
     list_docs() -> {"active": int|None, "docs": [{"id": int, "title": str}]} 或 None
-    grab(max_edge) -> (width, height, components, bytes)，当前文档的合成图（RGBA，逐行紧排）
+    snapshot() -> 当前文档的合成图（主线程里调，要快）；encode(snapshot, max_edge) -> (width, height, components, bytes)（后台线程里调）
+      或者只给 grab(max_edge) -> (width, height, components, bytes)，在主线程里一次做完（测试用）
+    可选：pointer_down() -> 鼠标键或数位笔正按着；spawn(f) 在后台线程里跑 f（默认新开线程）
     app_version, plugin_version, port
     可选：launch_recorder() -> "" 成功，否则原因；remember_recorder_path(path)；on_status(dict)
     """
@@ -43,6 +53,8 @@ class Lapsit:
         self.next_connect = 0
         self.dirty = False
         self.dirty_since = None
+        self.last_input = None
+        self.job = False
         self.last_grab = None
         self.follow_up_at = None
         self.last_active = None
@@ -137,6 +149,9 @@ class Lapsit:
         self._report()
 
     def _handle(self, kind, data, now):
+        if kind == "job":
+            self._job_done(data)
+            return
         if kind == "closed":
             self._drop()
             return
@@ -207,7 +222,9 @@ class Lapsit:
 
     def on_input(self):
         """用户在 Krita 里松开鼠标、抬笔或松开按键。"""
-        self._mark(self.env["now"]())
+        now = self.env["now"]()
+        self.last_input = now
+        self._mark(now)
 
     def _mark(self, now, immediate=False):
         if not self.capturing:
@@ -222,14 +239,31 @@ class Lapsit:
             self.follow_up_at = now + FOLLOW_UP_MS
         self.dirty = True
 
+    def _pointer_down(self):
+        f = self.env.get("pointer_down")
+        try:
+            return bool(f and f())
+        except Exception:
+            return False
+
     def _due(self, now):
-        if not self.capturing or self.conn is None:
+        if not self.capturing or self.conn is None or self.job:
             return False
         if self.last_grab is not None and now - self.last_grab < self.config["min_interval_ms"]:
             return False
+        if self._pointer_down():
+            return False
+        since_input = now - self.last_input if self.last_input is not None else None
         if self.dirty:
-            return now - self.dirty_since >= SETTLE_MS
-        return self.follow_up_at is not None and now >= self.follow_up_at
+            if now - self.dirty_since < SETTLE_MS:
+                return False
+            if since_input is None or since_input >= QUIET_MS:
+                return True
+            # 一直在画：等过了 MAX_DEFER_MS，抓住两笔之间的空当
+            return now - self.dirty_since >= MAX_DEFER_MS and since_input >= SETTLE_MS
+        if self.follow_up_at is not None and now >= self.follow_up_at:
+            return since_input is None or since_input >= QUIET_MS
+        return False
 
     def _grab(self, now):
         self.dirty = False
@@ -245,6 +279,9 @@ class Lapsit:
                 self._report()
             return
         self.status["other_doc"] = False
+        if "snapshot" in self.env:
+            self._grab_async(doc)
+            return
         t0 = self.env["now"]()
         try:
             width, height, components, data = self.env["grab"](self.config["max_edge"])
@@ -266,6 +303,48 @@ class Lapsit:
         self.status["sent"] += 1
         self.status["last_ms"] = end - t0
         self.status["error"] = ""
+        self._report()
+
+    def _grab_async(self, doc):
+        t0 = self.env["now"]()
+        try:
+            snap = self.env["snapshot"]()
+        except Exception as e:
+            self.status["error"] = f"读取画布失败：{e}"
+            self.last_grab = self.env["now"]()
+            self._report()
+            return
+        t_main = self.env["now"]() - t0
+        conn, max_edge = self.conn, self.config["max_edge"]
+        self.job = True
+        self.last_grab = self.env["now"]()
+
+        def work():
+            try:
+                width, height, components, data = self.env["encode"](snap, max_edge)
+                header = {"type": "frame", "width": width, "height": height, "components": components, "doc_id": doc.get("id"), "doc_title": doc.get("title")}
+                text = json.dumps(header, ensure_ascii=False)
+                if hasattr(conn, "send_frame"):
+                    conn.send_frame(text, data)
+                else:
+                    conn.send_text(text)
+                    conn.send_binary(data)
+                self.inbox.put(("job", (None, t_main)))
+            except Exception as e:  # 连接断了，或者转换出错
+                self.inbox.put(("job", (str(e) or "未知错误", t_main)))
+
+        spawn = self.env.get("spawn") or (lambda f: threading.Thread(target=f, name="lapsit-encode", daemon=True).start())
+        spawn(work)
+
+    def _job_done(self, result):
+        err, t_main = result
+        self.job = False
+        if err:
+            self.status["error"] = f"发送画面失败：{err}"
+        else:
+            self.status["sent"] += 1
+            self.status["last_ms"] = t_main
+            self.status["error"] = ""
         self._report()
 
     # ---- 主循环 ----

@@ -156,12 +156,14 @@ manifest 的网络权限写的是 `"domains": "all"`：写成 `ws://127.0.0.1:47
 ```
 Krita 里松开鼠标、抬笔、松开按键（QApplication 上的事件过滤器，只看类型不拦截）
   │ 落笔、撤销、菜单命令、图层面板里的操作都会有；画面没变的帧由变化门丢掉
-  │ core.py：从这一轮第一次输入算起等 300ms，两次之间至少隔 gate.min_interval_ms，一直在画也按这个间隔取；
-  │   最后一次输入后 3 秒再读一次（滤镜、变换这类点了之后要算一会儿的操作）；换了当前文档、开始录、恢复时马上读
+  │ core.py：笔按着（鼠标键、数位笔压着）时绝不读；停手 700ms 后才读，两次之间至少隔 gate.min_interval_ms；
+  │   一直不停地画超过 6 秒时，抓两笔之间 300ms 以上的空当读；最后一次输入后 3 秒再读一次（滤镜、变换这类要算一会儿的操作）；
+  │   换了当前文档、开始录、恢复时马上读（也要等笔松开）
   ▼
-Document.projection()（所有可见图层合起来，sRGB 8 位）→ 平滑缩到长边不超过 plugin.max_edge
-  │ 画布长边超过 max_edge 两倍时先用 Document.thumbnail() 缩一次，免得整张读进内存
-  │ 一条 JSON + 一条二进制（RGBA）。ws.py 是只用标准库的 WebSocket 客户端（Krita 自带的 Python 不一定有 QtWebSockets），
+主线程：Document.projection()（所有可见图层合起来，sRGB 8 位），只做这一步
+  ▼
+后台线程：平滑缩到长边不超过 plugin.max_edge，转 RGBA，一条 JSON + 一条二进制连着发（同时最多一张在处理）
+  │ 读图、缩放、发送全放主线程时，真机上用鼠标画会断笔、卡顿（读图恰好碰上下一笔），所以这样拆开。ws.py 是只用标准库的 WebSocket 客户端（Krita 自带的 Python 不一定有 QtWebSockets），
   │ 掩码用全 0，几十 MB 的画面不用在 Python 里逐字节异或
   ▼
 录制服务 plugin.rs：ws://127.0.0.1:47811（`plugin.krita_port`），Krita 自己的 PluginHub，和 PS 的互不顶替
@@ -174,6 +176,7 @@ Document.projection()（所有可见图层合起来，sRGB 8 位）→ 平滑缩
 用假时钟测节奏、协议、拉起和重连；`crates/lapsit-recorder/tests/plugin_krita.rs` 用 Python 跑真的 `core.py` 和 `ws.py` 连真的录制服务。
 
 文档 ID 用根节点的 UUID（取前 52 位，JSON 里不丢精度），文档开着期间不变。文档名是文件名（`cat.kra`），和窗口标题里认出的一样；
+只认 Krita 主窗口的标题（以 “ - Krita” 结尾）：“新建图像”这类对话框在前台时，不会被当成一张画。
 Krita 标题里文件名后面带着图像占用的内存（`cat.kra (3.5 MiB) * - Krita`），认作品时去掉，画着画着变了也还是同一张。
 没保存的画标题里只有“[未保存]”（跟着界面语言），插件里叫“未保存画布 N”：服务这边插件连着时直接用插件报的当前文档（带 ID），
 插件没连上时定下的“[未保存]”两边都照收（Krita 只有一个主窗口，插件只取当前激活的画）。

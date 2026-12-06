@@ -90,6 +90,10 @@ pub fn guess_from_title(process: &str, title: &str) -> Option<ArtworkGuess> {
     if title.is_empty() {
         return None;
     }
+    // Krita 的画布都在主窗口里，标题是“名字 - Krita”。别的窗口（新建图像、导出这类对话框）不是画布
+    if process.to_ascii_lowercase().starts_with("krita") && !is_krita_main_title(title) {
+        return None;
+    }
 
     // 1. 标题里有像文件名的片段（文件名本身可能带空格，所以从扩展名往前找到分隔符）
     let separators = ['[', ']', '(', ')', '<', '>', '|', '"', '\t'];
@@ -123,6 +127,11 @@ pub fn guess_from_title(process: &str, title: &str) -> Option<ArtworkGuess> {
         return None;
     }
     Some(make(candidate, looks_like_file(candidate)))
+}
+
+/// Krita 主窗口的标题：以 “ - Krita” 结尾（大小写不限）。
+fn is_krita_main_title(title: &str) -> bool {
+    title.rsplit_once(" - ").is_some_and(|(_, app)| app.trim().eq_ignore_ascii_case("krita"))
 }
 
 /// 去掉结尾的 “(3.5 MiB)” 这类大小。
@@ -221,6 +230,12 @@ mod tests {
         assert_eq!(a.name, "[未保存]");
         assert!(!a.saved);
         assert_eq!(key("krita.exe", " [Not Saved]  (640 KiB) * - Krita").as_deref(), Some("[Not Saved]"));
+        // Krita 5.3 的写法
+        assert_eq!(key("krita.exe", "[未保存图像] (66.6 MiB) * - Krita").as_deref(), Some("[未保存图像]"));
+        // 新建图像、导出等对话框不是画布
+        assert_eq!(key("krita.exe", "新建图像"), None);
+        assert_eq!(key("krita.exe", "Create New Document"), None);
+        assert_eq!(key("krita.exe", "导出 cat.png"), None);
     }
 
     #[test]
