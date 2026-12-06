@@ -62,6 +62,7 @@ fn is_version_word(token: &str) -> bool {
         || ["ver", "cc", "x64", "64bit", "32bit", "pro", "ex", "debut", "beta"].iter().any(|w| alnum == *w)
         || alnum.starts_with("ver")
         || alnum.starts_with("preview")
+        || alnum.starts_with("alpha")
 }
 
 /// 整个字符串只是软件名（可带版本号），说明没有打开文档。
@@ -78,7 +79,10 @@ fn is_app_name(s: &str) -> bool {
 
 /// 去掉标题里表示“未保存”的星号。
 fn strip_dirty_marks(s: &str) -> &str {
-    s.trim().trim_start_matches('*').trim_end_matches('*').trim()
+    let s = s.trim();
+    // SAI2 在没保存的改动后面加 " (*)"
+    let s = s.strip_suffix("(*)").unwrap_or(s).trim_end();
+    s.trim_start_matches('*').trim_end_matches('*').trim()
 }
 
 pub fn guess_from_title(process: &str, title: &str) -> Option<ArtworkGuess> {
@@ -103,10 +107,13 @@ pub fn guess_from_title(process: &str, title: &str) -> Option<ArtworkGuess> {
         // "未标题-1 @ 66.7% (图层 1, RGB/8#) *"。没有 " @ " 的不是文档窗口（主页、启动时的对话框之类）
         title.split_once(" @ ")?.0
     } else {
-        // "名字 - 软件名"
+        // "名字 - 软件名"，或者 SAI2 的 "软件名 - 名字"
         match title.rsplit_once(" - ") {
             Some((left, right)) if is_app_name(right) => left,
-            _ => title,
+            _ => match title.split_once(" - ") {
+                Some((left, right)) if is_app_name(left) => right,
+                _ => title,
+            },
         }
     };
     let candidate = strip_dirty_marks(candidate);
@@ -164,6 +171,12 @@ mod tests {
     fn file_name_with_spaces_and_path() {
         assert_eq!(key("krita.exe", "[*]my cat.kra - Krita").as_deref(), Some("my cat.kra"));
         assert_eq!(key("sai2.exe", r"PaintTool SAI Ver.2 - [D:\art\sky.sai2]").as_deref(), Some("sky.sai2"));
+        assert_eq!(key("sai2.exe", "PaintTool SAI Ver.2 (64bit) Alpha.2026.12.01 - 新建画布2").as_deref(), Some("新建画布2"));
+        assert_eq!(key("sai2.exe", "PaintTool SAI Ver.2 (64bit) Alpha.2026.12.01"), None);
+        // 画了一笔以后标题多了 (*)，还是同一张
+        assert_eq!(key("sai2.exe", "PaintTool SAI Ver.2 (64bit) Alpha.2026.12.01 - 新建画布2 (*)").as_deref(), Some("新建画布2"));
+        assert_eq!(key("sai2.exe", r"PaintTool SAI Ver.2 (64bit) - [D:\art\sky.sai2] (*)").as_deref(), Some("sky.sai2"));
+        assert!(same_document("新建画布2 (*)", "新建画布2"));
     }
 
     #[test]

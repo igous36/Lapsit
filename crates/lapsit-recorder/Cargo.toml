@@ -21,3 +21,4 @@ tempfile.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-capture.workspace = true
 windows.workspace = true
+md-5 = "0.10"
