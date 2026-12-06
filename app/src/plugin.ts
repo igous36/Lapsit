@@ -73,7 +73,7 @@ export async function installKritaPlugin(): Promise<boolean> {
     await api.installKritaPlugin();
     kritaError = null;
     ok = true;
-    toast('Krita 插件已安装并启用。重启 Krita 后生效，状态可在“设置 → 面板 → Lapsit 延时录制”中查看。');
+    toast('Krita 插件已安装并启用，重启 Krita 后生效。');
   } catch (e) {
     kritaError = errText(e);
     toast(kritaError, undefined, 8000);
