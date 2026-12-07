@@ -2,6 +2,8 @@
 //!
 //! - 启动时登记：公共目录 `apps/lapsit.json`（exe 路径、磁贴尺寸），Artikit 主页上就能放 Lapsit 的磁贴
 //! - 录制状态由录制服务写到 `status/lapsit.json`（见 lapsit-recorder 的 artikit.rs），应用关着也能更新
+//! - 小组件摘要 `shared/lapsit/feed.json`（作品、时长、缩略图）也由录制服务写；应用在改了作品库（重命名、合并、删除）后
+//!   和启动时再写一次（[`refresh_feed`]）
 //! - 磁贴上的按钮带参数启动 Lapsit：`--pause`、`--resume`、`--stop` 直接转给录制服务，不打开界面；
 //!   `--open-artwork <id>` 打开作品（已经开着就转给开着的那个）
 //!
@@ -79,6 +81,25 @@ pub fn register(app: &AppHandle) {
     if let Err(e) = crate::paths::write_atomic(&path, &bytes) {
         eprintln!("[lapsit] 登记到 Artikit 失败：{e}");
     }
+}
+
+/// 在后台重写一次 Artikit 小组件摘要（没装 Artikit 时什么都不做）
+pub fn refresh_feed() {
+    std::thread::spawn(|| {
+        let Some(root) = lapsit_recorder::artikit::root() else {
+            return;
+        };
+        let Ok(cfg) = crate::paths::load_config() else {
+            return;
+        };
+        let store = crate::paths::store_dir(&cfg);
+        if !store.join("artworks").is_dir() {
+            return;
+        }
+        if let Err(e) = lapsit_recorder::feed::refresh(&root, &crate::paths::data_dir(), &store) {
+            eprintln!("[lapsit] 写 Artikit 小组件摘要失败：{e:#}");
+        }
+    });
 }
 
 /// 已经开着时又被启动（single-instance 转过来的参数）

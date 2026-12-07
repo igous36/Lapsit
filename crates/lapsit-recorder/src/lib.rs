@@ -11,6 +11,7 @@ pub mod artikit;
 pub mod broadcast;
 pub mod capture;
 pub mod config;
+pub mod feed;
 pub mod ipc;
 pub mod log;
 pub mod platform;

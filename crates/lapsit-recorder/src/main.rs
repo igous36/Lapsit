@@ -112,7 +112,7 @@ fn run(data_dir: PathBuf, socket: &str) -> anyhow::Result<()> {
             lapsit_recorder::log!("Krita 插件端口 {} 用不了（{e}），录 Krita 只用窗口捕获", plugin_cfg.krita_port);
         }
     }
-    lapsit_recorder::artikit::spawn(tile_events);
+    lapsit_recorder::artikit::spawn(tile_events, store_dir.clone(), data_dir.clone());
     lapsit_recorder::log!("录制服务启动，帧仓库在 {}", store_dir.display());
     svc.run();
     lapsit_recorder::log!("录制服务正常退出");

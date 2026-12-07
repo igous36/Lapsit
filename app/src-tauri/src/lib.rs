@@ -67,6 +67,7 @@ pub fn run() {
             tray::setup(app.handle())?;
             recorder::spawn_watcher(app.handle().clone());
             artikit::register(app.handle());
+            artikit::refresh_feed();
             update::on_startup();
             windows::on_startup(app.handle());
             Ok(())
