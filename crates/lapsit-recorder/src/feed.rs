@@ -327,7 +327,9 @@ fn write_cover(src: &Path, dst: &Path) -> anyhow::Result<()> {
     let info = dec.info().ok_or_else(|| anyhow::anyhow!("读不到 JPEG 信息"))?;
     let (w, h) = (info.width as u32, info.height as u32);
     let rgba: Vec<u8> = match info.pixel_format {
-        jpeg_decoder::PixelFormat::RGB24 => px.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
+        jpeg_decoder::PixelFormat::RGB24 => {
+            px.as_chunks::<3>().0.iter().flat_map(|&[r, g, b]| [r, g, b, 255]).collect()
+        }
         jpeg_decoder::PixelFormat::L8 => px.iter().flat_map(|&l| [l, l, l, 255]).collect(),
         other => anyhow::bail!("不支持的 JPEG 像素格式 {other:?}"),
     };
