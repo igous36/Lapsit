@@ -32,7 +32,11 @@ krita-plugin/        Krita Python 插件：直接读画布，发给录制服务
 - 设置：改的是录制服务的 `config.json`；录制服务空闲时自动重启生效，正在录时等这段结束再重启。
   开机启动写 HKCU Run；PS 插件安装用 UAC 提权跑 `ps-plugin/install-sideload.ps1`。
 - Artikit：启动时在 `%APPDATA%\Artikit\apps\lapsit.json` 登记自己；录制服务往 `status/lapsit.json` 写磁贴状态。
-  没装 Artikit 也完整可用。带 `--pause`、`--resume`、`--stop`、`--start` 启动时直接转给录制服务，不开界面。
+  没装 Artikit 也完整可用。带 `--pause`、`--resume`、`--stop`、`--start` 启动时直接转给录制服务，不开界面；
+  带 `--open-artwork <作品 id>` 打开那张作品的窗口（Artikit 小组件点作品时用）。
+- Artikit 小组件摘要：录制服务把最近 24 张作品（封面长边 480、8 张过程帧）、最近 400 天按小时的绘画时长和正在录的作品
+  写到 `shared/lapsit/feed.json` 和 `shared/lapsit/thumbs/`（`crates/lapsit-recorder/src/feed.rs`）。启动、换作品、会话结束、
+  录制中每分钟写一次；应用重命名、合并、删除作品后和启动时也写一次。格式和校验在 Artikit 仓库 `src/widgets/lapsit-feed.ts`。
 - 自动更新：见下面“自动更新和发版”。
 
 录制服务是单独的进程，不跟启动器一起：启动器关掉、更新或崩溃时照常录。它只做采集和写盘，功能少、改动少，所以稳定。
