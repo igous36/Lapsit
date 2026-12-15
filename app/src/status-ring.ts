@@ -1,13 +1,5 @@
-// 标题旁的发光圆环（2026-12-05）：从 Peekit 左上角的计数圆环（Peekit 仓库 src/view/counter.ts）移植。
-//
-//   ╭ 外圈 ╮  正在录的画布的主题色（ring-palette.ts），磨砂模糊 + 泛光，录制中慢慢转着流动；
-//   │ (●) │  没在录时：最近一件作品封面的颜色，停着不转；没有作品时是中性灰
-//   ╰─────╯  内圈：一直是完整的圆，只按录制状态换颜色（未运行 / 待机 / 录制中 / 已暂停）；录制中红色闪烁
-//
-// 悬停（或键盘聚焦）圆环：下方弹出提示，录制中是正在录的文件名和已录帧数，其余时候是状态
-//
-// 性能：取色只在窗口看得见、且在最前（获得焦点或置顶）时做，最多 10 秒一次（shouldSample）；
-// 窗口不在最前时记下最新的缩略图，回到前台再补算。外圈的流动是 CSS 动画（只转 transform），没在录就停。
+// Glowing status ring
+
 import { fileSrc } from './api';
 import { el } from './dom';
 import { glowFor, NEUTRAL_RING, pickPalette, shouldSample } from './ring-palette';
@@ -16,7 +8,6 @@ export type RingState = 'off' | 'idle' | 'recording' | 'paused';
 
 const SIZE = 24;
 
-/** 缩略图缩到 24×24 的像素 */
 async function sample(url: string): Promise<Uint8ClampedArray> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -36,13 +27,10 @@ export class StatusRing {
   readonly root: HTMLElement;
   private pinned = false;
   private lastSample = -Infinity;
-  /** 等着分析的缩略图（窗口不在最前、或还在节流时先记下） */
   private pending: string | null = null;
-  /** 已经分析过的缩略图：同一张不重复算 */
   private analyzed: string | null = null;
   private busy = false;
   private retryTimer = 0;
-  /** 悬停提示：挂在 body 上（标题栏裁切内容），位置按圆环算 */
   private tip = el('div', { class: 'ring-tip', role: 'tooltip', id: 'ring-tip', hidden: true });
 
   constructor() {
@@ -65,13 +53,11 @@ export class StatusRing {
     document.addEventListener('visibilitychange', retry);
   }
 
-  /** 内圈颜色跟着录制状态；外圈只有录制中在转 */
   setState(state: RingState, label: string): void {
     this.root.dataset.state = state;
     this.root.setAttribute('aria-label', label);
   }
 
-  /** 悬停提示的内容：第一行粗一点（文件名或状态），其余是说明（帧数） */
   setInfo(lines: readonly string[]): void {
     const key = lines.join('\n');
     if (this.tip.dataset.key === key) return;
@@ -86,7 +72,6 @@ export class StatusRing {
     if (on) this.placeTip();
   }
 
-  /** 提示放在圆环正下方，左边不超出窗口 */
   private placeTip(): void {
     const r = this.root.getBoundingClientRect();
     const w = this.tip.offsetWidth;
@@ -100,7 +85,6 @@ export class StatusRing {
     this.flush();
   }
 
-  /** 新的画布缩略图（录制中存帧时、或换了作品时）；没有图时回到中性灰 */
   setSource(path: string | null): void {
     if (!path) {
       this.pending = null;
@@ -118,7 +102,6 @@ export class StatusRing {
     const now = performance.now();
     const ok = shouldSample({ visible: document.visibilityState === 'visible', focused: document.hasFocus(), pinned: this.pinned, now, last: this.lastSample });
     if (!ok) {
-      // 只差节流：到点再试一次（不在最前就等 focus / visibilitychange）
       if (document.visibilityState === 'visible' && (document.hasFocus() || this.pinned)) {
         window.clearTimeout(this.retryTimer);
         this.retryTimer = window.setTimeout(() => this.flush(), Math.max(0, this.lastSample + 10_000 - now) + 50);
@@ -135,7 +118,6 @@ export class StatusRing {
         this.setColors(pickPalette(px, 3));
       })
       .catch(() => {
-        /* 读不了这张图：保持现在的颜色 */
       })
       .finally(() => {
         this.busy = false;

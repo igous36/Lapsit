@@ -1,11 +1,10 @@
-// 用 Node 自带的 WebSocket 扮演 PS 里的插件，连真的录制服务（crates/lapsit-recorder/tests/plugin_js.rs 里起的）。
-// 用法：node harness.js <端口>
+// Photoshop plugin test harness
+
 const { createLapsit } = require("../lapsit.js");
 
 const port = process.argv[2];
 const doc = { id: 1, title: "sea.psd", width: 120, height: 80, historyId: 0 };
 
-// 透明底上画几道不透明的竖线，RGBA
 function canvas(strokes, w, h) {
   const px = new Uint8Array(w * h * 4);
   for (let s = 0; s < strokes; s++) {
@@ -37,7 +36,6 @@ const lapsit = createLapsit({
 });
 lapsit.start();
 
-// 等连上并开始录以后，每 150ms 画一笔，共 20 笔
 let n = 0;
 const strokes = setInterval(() => {
   if (!lapsit.status().capturing) return;

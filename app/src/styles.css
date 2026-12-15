@@ -1,4 +1,4 @@
-/* Lapsit 界面。设计变量跟 Peekit（HANDOFF §3）一致：灰底白卡、唯一强调色黄色、暖色阴影、墨色表示选中。 */
+/* Lapsit styles */
 
 :root {
   --color-bg: #d5d5d3;
@@ -15,21 +15,15 @@
   --color-hover: rgba(255, 255, 255, 0.7);
   --color-scrim: rgba(22, 22, 22, 0.28);
   --color-stage: #e6e6e3;
-  /* 录制中：和 Artikit Kit 光环的“进行中”同一个赭色 */
   --color-live: #d2a85e;
-  /* ── 主题色与状态色板（Artikit 系列共用的颜色文档出来后只改这一段）──
-     --color-brand：主操作的主题色（录制按钮），默认 Artikit 黄；--color-on-brand：它上面的图标色
-     --status-*：录制状态（标题旁圆环内圈）：未运行灰、待机 Peekit 蓝、录制中红（闪烁）、暂停橄榄绿 */
   --color-brand: var(--color-accent);
   --color-on-brand: #161616;
   --status-off: rgba(22, 22, 22, 0.16);
   --status-idle: #3d8bff;
   --status-recording: #e5484d;
   --status-paused: #7a7f4e;
-  /* 有新版本的蓝点（和 Peekit 的 color-counter 一样） */
   --color-update: #3d8bff;
   --color-on-ink: #ffffff;
-  /* 颜色模式拨动开关（和 Peekit 一样） */
   --color-switch-day: #eceae4;
   --color-switch-night: #2e2f33;
   --color-switch-sun: #e2b667;
@@ -125,8 +119,6 @@ h2 {
   font-weight: 600;
 }
 
-/* ───────────── 标题栏（无边框窗口，整条可拖动） ───────────── */
-
 .winbar {
   flex: none;
   height: 44px;
@@ -161,7 +153,6 @@ h2 {
   color: var(--color-text);
 }
 
-/* 主窗口的标题栏和 Peekit 一样高：Peekit 的字标和窗口按钮中线都在 y = 32，这里 10 + 44 / 2 = 32 */
 .winbar--brand {
   height: 64px;
   padding-top: 10px;
@@ -172,8 +163,6 @@ h2 {
   gap: 10px;
 }
 
-/* 手写字标（wordmark.ts）：SVG 单线，颜色跟着 .wordmark 的文字色（currentColor）。
-   和 Peekit 一样往上提 3px 对齐基线；p 的降部伸出 SVG 框外，标题栏不能裁掉它 */
 .wordmark__mark {
   display: block;
   flex-shrink: 0;
@@ -193,7 +182,6 @@ h2 {
   gap: 2px;
 }
 
-/* 有新版本：顶栏右上角的更新按钮（蓝点和 Peekit 菜单上的一样），下载时底部的细线从左往右长 */
 .update-btn {
   position: relative;
   display: inline-flex;
@@ -316,7 +304,6 @@ h2 {
   border-radius: 8px;
 }
 
-/* 置顶：没置顶时图钉斜着，置顶后立起来、墨色 */
 .win-btn--pin svg {
   transform: rotate(45deg);
   transition: transform 160ms ease;
@@ -330,7 +317,6 @@ h2 {
   transform: none;
 }
 
-/* 标题栏里的“更新”小胶囊 */
 .winbar .update-btn {
   height: 26px;
   padding: 0 10px 0 9px;
@@ -340,7 +326,6 @@ h2 {
   box-shadow: none;
 }
 
-/* 详情、设置、框选窗口 */
 .win {
   height: 100%;
   display: flex;
@@ -365,8 +350,6 @@ h2 {
   background: var(--color-text);
   color: var(--color-on-ink);
 }
-
-/* ───────────── 通用控件 ───────────── */
 
 
 .view {
@@ -432,7 +415,6 @@ h2 {
   background: var(--color-chip);
 }
 
-/* 危险操作不用红色：墨色描边 + 粗字，靠文案说明后果 */
 .btn--danger {
   background: var(--color-surface);
   border-color: var(--color-text);
@@ -746,15 +728,12 @@ h2 {
   background: #6f9b6a;
 }
 
-/* ───────────── 主窗口：窄条（像 QQ 的主面板） ───────────── */
-
 .strip {
   height: 100%;
   display: flex;
   flex-direction: column;
 }
 
-/* 状态区（2026-12-05）：两个圆角方块并排。左边录制按钮（主题黄），右边正在录的画布缩略图 */
 .hero {
   flex: none;
   display: grid;
@@ -770,7 +749,6 @@ h2 {
   box-shadow: var(--shadow-panel);
 }
 
-/* 录制按钮：主体用主题色（--color-brand，默认 Artikit 黄），图标墨色；没有文字 */
 .hero__rec {
   display: grid;
   place-items: center;
@@ -805,7 +783,6 @@ h2 {
   overflow: visible;
 }
 
-/* 图标：左右两半各一条路径，点数一样，CSS 过渡 d 就能在三角和两竖之间变形；描边同色把尖角磨圆 */
 .hero__rec-icon path {
   fill: currentColor;
   stroke: currentColor;
@@ -830,7 +807,6 @@ h2 {
   d: path('M14 5 L18 5 L18 19 L14 19 Z');
 }
 
-/* 缩略图方块：图铺满，内侧一圈磨砂玻璃（边缘模糊、往中间渐清楚） */
 .hero__shot {
   position: relative;
   overflow: hidden;
@@ -874,13 +850,11 @@ h2 {
   background: linear-gradient(160deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 40%);
   -webkit-backdrop-filter: blur(10px) saturate(1.2);
   backdrop-filter: blur(10px) saturate(1.2);
-  /* 四条边各一道渐变，合起来是一圈：边上最模糊，往里 24% 处完全清楚 */
   -webkit-mask: linear-gradient(to right, #000, transparent 24%, transparent 76%, #000), linear-gradient(to bottom, #000, transparent 24%, transparent 76%, #000);
   mask: linear-gradient(to right, #000, transparent 24%, transparent 76%, #000), linear-gradient(to bottom, #000, transparent 24%, transparent 76%, #000);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
 }
 
-/* 录制中：缩略图上悬停出现三个小按钮（停止、改录其他窗口、删除最近的帧） */
 .hero__tools {
   position: absolute;
   left: 0;
@@ -922,8 +896,6 @@ h2 {
   }
 }
 
-/* 搜索 + 排序。只在“作品”页有：切到别的页时收起（高度、上边距收到 0，同时淡出），
-   下面的白卡跟着平滑上移；切回来再展开。收起后 visibility: hidden，Tab 不会停在里面 */
 .search {
   flex: none;
   display: flex;
@@ -998,7 +970,6 @@ h2 {
   cursor: pointer;
 }
 
-/* 主体：左边竖向图标栏 + 当前页，一整块白卡 */
 .strip__body {
   flex: 1;
   min-height: 0;
@@ -1075,7 +1046,6 @@ h2 {
   display: none;
 }
 
-/* 作品列表：一行一张，像聊天列表 */
 .work-list {
   display: flex;
   flex-direction: column;
@@ -1177,7 +1147,6 @@ h2 {
   padding: 36px 16px;
 }
 
-/* 绘画软件页 */
 .panel--apps {
   padding: 12px 8px;
 }
@@ -1248,7 +1217,6 @@ h2 {
   background: var(--color-surface);
 }
 
-/* 读到了软件自己的图标：不要底色，图标本身就是方块 */
 .app-row__icon.has-image,
 .app-row:hover .app-row__icon.has-image {
   background: none;
@@ -1348,8 +1316,6 @@ h2 {
   padding: 0 14px;
 }
 
-/* 作品详情 */
-
 .detail {
   display: flex;
   flex-direction: column;
@@ -1418,7 +1384,6 @@ h2 {
   place-items: center;
   background: var(--color-stage);
   padding: 24px;
-  /* 画面按舞台大小和画布比例定尺寸：缩略图和原图显示成同样大 */
   container-type: size;
 }
 
@@ -1480,7 +1445,6 @@ h2 {
   background: var(--color-input-border);
 }
 
-/* 回看滑块：灰轨，走过的部分墨色，当前位置是黄色指示块（和 Peekit 时间轴一致） */
 .scrubber,
 .range {
   -webkit-appearance: none;
@@ -1584,8 +1548,6 @@ h2 {
   padding: 0 8px;
   font-size: 11px;
 }
-
-/* 导出面板 */
 
 .sheet {
   position: absolute;
@@ -1732,13 +1694,10 @@ h2 {
   user-select: text;
 }
 
-/* ───────────── 设置页 ───────────── */
-
 .settings-wrap {
   max-width: 860px;
 }
 
-/* 设置窗口：整页一个底色，没有卡片；大标题 + 一句说明 + 文字标签页 + 表格式的设置项 */
 .win--settings,
 .win--settings .win__body {
   background: var(--color-surface);
@@ -1748,7 +1707,6 @@ h2 {
   padding: 10px 32px 32px;
 }
 
-/* 标题栏的手写字标和下面的内容左边对齐 */
 .win--settings .winbar {
   height: 52px;
   padding-left: 32px;
@@ -1792,7 +1750,6 @@ h2 {
   color: var(--color-text);
 }
 
-/* 当前页：下面一条 2px 主题色下划线 */
 .tab[aria-selected='true']::after {
   content: '';
   position: absolute;
@@ -1826,7 +1783,6 @@ h2 {
   padding-top: 2px;
 }
 
-/* 一行：左边名称 + 灰色说明，右边一列控件，各行左对齐 */
 .set-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1867,12 +1823,10 @@ p.set-row__hint {
   justify-content: flex-end;
 }
 
-/* 控件都贴右边：下拉框、分段选择统一宽度，开关、按钮右对齐 */
 .set-row__control .inline {
   justify-content: flex-end;
 }
 
-/* 控件列里的文字链接（打开、恢复默认、日志）也做成同样高度的次要按钮 */
 .set-row__control .link {
   display: inline-flex;
   align-items: center;
@@ -1993,14 +1947,11 @@ p.set-row__hint {
   flex: 1;
 }
 
-/* ───────────── 对话框、提示条 ───────────── */
-
 .scrim {
   position: fixed;
   inset: 0;
   z-index: 100;
   display: grid;
-  /* 列宽不随对话框撑开：窄条主窗口里对话框收窄到窗口宽度以内 */
   grid-template-columns: minmax(0, 1fr);
   place-items: center;
   background: var(--color-scrim);
@@ -2213,11 +2164,6 @@ p.set-row__hint {
   }
 }
 
-/*
- * 颜色模式拨动开关：三档 浅色 ☀ ｜ 跟随系统 ◐ ｜ 深色 ☾（theme-switch.ts），和 Peekit 一样。
- * 轨道底色是白天色，上面一层夜晚色从右往左“扫进来”（clip-path）：跟随系统盖右半边，深色盖满；
- * 旋钮：太阳（暖色圆 + 一圈淡光晕）→ 半明半暗的圆 → 月牙（内阴影做月牙）。
- */
 .theme-switch {
   position: relative;
   flex-shrink: 0;
@@ -2364,7 +2310,6 @@ p.set-row__hint {
   }
 }
 
-/* 切换浅色 / 深色时整个界面交叉淡入淡出（theme.ts 用 View Transitions，和 Peekit 一样） */
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation-duration: 420ms;
@@ -2374,10 +2319,6 @@ p.set-row__hint {
 ::view-transition {
   pointer-events: none;
 }
-
-/* ───────── 标题旁的发光圆环（status-ring.ts，从 Peekit 的计数圆环移植） ─────────
-   外圈：正在录的画布的三个主题色，锥形渐变 + 磨砂模糊 + 泛光；录制中慢慢转，其余时候停着
-   内圈：完整的圆，按录制状态换颜色（--status-* 色板）；录制中红色闪烁 */
 
 @property --sr-c1 {
   syntax: '<color>';
@@ -2420,7 +2361,6 @@ p.set-row__hint {
   --sr-core: var(--status-recording);
 }
 
-/* 录制中：内圈红色一明一暗地闪 */
 .status-ring[data-state='recording'] .sr-core {
   animation: sr-blink 1.4s ease-in-out infinite;
 }
@@ -2479,7 +2419,6 @@ p.set-row__hint {
   background: var(--color-surface);
 }
 
-/* 内圈：一直是完整的一圈，颜色换的时候慢慢过渡 */
 .sr-core {
   position: absolute;
   inset: 2.6px;
@@ -2505,7 +2444,6 @@ p.set-row__hint {
   box-shadow: 0 0 0 2px var(--color-text);
 }
 
-/* 悬停提示：圆环正下方的小气泡（挂在 body 上，fixed 定位） */
 .ring-tip {
   position: fixed;
   z-index: 50;

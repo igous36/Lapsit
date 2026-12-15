@@ -1,3 +1,5 @@
+// Tests for the wordmark
+
 import { describe, expect, it } from 'vitest';
 import { LAPSIT, markWidth, WORDMARK_HEIGHT } from './wordmark';
 

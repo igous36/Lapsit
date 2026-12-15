@@ -1,5 +1,4 @@
-//! 导出：算计划给界面预估，在后台线程里跑 ffmpeg，进度用事件推给界面，可以取消。
-//! 同一时间只导一个（ffmpeg 很占内存，画师一般开着绘画软件）。
+// Video export in the background with progress
 
 use crate::{ffmpeg_setup, paths};
 use lapsit_core::ffmpeg::{self, Encoder, FfmpegError};
@@ -25,9 +24,7 @@ pub enum Format {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EncoderChoice {
-    /// 显卡优先，失败退回 x264
     Auto,
-    /// 只用 x264
     Software,
 }
 
@@ -48,9 +45,7 @@ fn auto() -> EncoderChoice {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Estimate {
-    /// 作品一共多少帧
     total: usize,
-    /// 用上的帧数
     used: usize,
     width: u32,
     height: u32,
@@ -62,7 +57,6 @@ fn make_plan(req: &ExportRequest) -> Result<(RenderPlan, usize), String> {
     let frames = store.frames(&req.artwork_id).map_err(|e| e.to_string())?;
     let mut opts = req.options.clone();
     if req.format == Format::Gif {
-        // GIF 帧率高了文件很大，播放器也跟不上
         opts.fps = opts.fps.min(15);
     }
     let p = plan(&frames, &opts).map_err(|e| e.to_string())?;
@@ -85,7 +79,6 @@ pub async fn export_estimate(req: ExportRequest) -> Result<Estimate, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// 导出的默认文件夹：设置里指定的，没指定就是“视频\Lapsit”
 pub fn export_dir(app: &AppHandle) -> PathBuf {
     match crate::prefs::load()
         .export_dir
@@ -104,7 +97,6 @@ fn default_export_dir(app: &AppHandle) -> PathBuf {
         .join("Lapsit")
 }
 
-/// 设置页显示用：当前的导出文件夹，以及是不是自己指定的
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportDir {
@@ -123,7 +115,6 @@ pub fn export_dir_get(app: AppHandle) -> ExportDir {
     }
 }
 
-/// 默认的输出位置：“<导出文件夹>\<作品名>-<日期>.mp4”，重名自动加序号
 #[tauri::command]
 pub fn export_default_path(app: AppHandle, name: String, format: Format) -> String {
     let dir = export_dir(&app);
@@ -211,7 +202,6 @@ pub fn export_start(
                 };
                 let mut last = -1.0f32;
                 ffmpeg::export_cancellable(&ff, &p, &out, &encoders, &cancel, |v| {
-                    // 进度变了 0.5% 以上才推，界面不用每行都重画
                     if v - last >= 0.005 || v >= 1.0 {
                         last = v;
                         let _ = app.emit("export-progress", Progress { progress: v });
@@ -247,7 +237,6 @@ pub fn export_start(
     Ok(())
 }
 
-/// 取消正在进行的导出（没有就什么都不做）
 pub fn cancel(state: &ExportState) {
     if let Some(c) = state.cancel.lock().expect("锁").as_ref() {
         c.store(true, Ordering::Relaxed);
@@ -265,7 +254,6 @@ mod tests {
 
     #[test]
     fn request_from_ui_json() {
-        // 界面发来的格式（见 src/api.ts 的 ExportRequest）
         let r: ExportRequest = serde_json::from_str(
             r##"{"artworkId":"abc","format":"gif","encoder":"software","options":{"target_secs":20,"aspect":"9:16","fill":{"color":"#ffffff"},"range":[1,2],"long_edge":720,"prefer_canvas":false}}"##,
         )

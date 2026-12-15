@@ -1,4 +1,4 @@
-// UXP 入口：把 Photoshop 的接口接到 lapsit.js 上，再把状态显示在面板里。
+// UXP entry: wires Photoshop to lapsit.js
 
 const { app, core, action, imaging } = require("photoshop");
 const uxp = require("uxp");
@@ -24,7 +24,6 @@ function activeDoc() {
   return { id: d.id, title: d.title, width: d.width, height: d.height, historyId };
 }
 
-// PS 里打开的所有文档和当前激活的那个
 function listDocs() {
   let docs = [];
   try {
@@ -41,7 +40,6 @@ function listDocs() {
   return { active, docs };
 }
 
-// 取整张画布的合成图（不含界面），长边不超过 maxEdge，转成 sRGB 8 位
 async function grabPixels(doc, maxEdge) {
   let out = null;
   await core.executeAsModal(
@@ -64,8 +62,6 @@ async function grabPixels(doc, maxEdge) {
   return out;
 }
 
-// 录制服务 exe 的位置：录制服务每次连上都会告诉插件，存在插件的数据目录；
-// 第一次还没连上过时，用安装脚本写在插件目录里的 recorder.json
 const RECORDER_FILE = "recorder.json";
 
 async function readRecorderPath() {
@@ -77,7 +73,6 @@ async function readRecorderPath() {
       const saved = JSON.parse(await entry.read());
       if (saved && saved.path) return saved.path;
     } catch (e) {
-      // 没有这个文件，看下一个
     }
   }
   return null;
@@ -89,7 +84,6 @@ async function rememberRecorderPath(path) {
   await file.write(JSON.stringify({ path }));
 }
 
-// PS 第一次会弹系统确认框，用户可以选择记住
 async function launchRecorder() {
   const path = await readRecorderPath();
   if (!path) return "录制服务位置未知，请手动运行一次 lapsit-recorder.exe";
@@ -105,7 +99,6 @@ function render(s) {
   };
   set("conn", s.connected ? "已连接录制服务" : "未连接录制服务", s.connected ? "ok" : "muted");
   const idle = s.launching ? "正在启动录制服务…" : "未连接时不读取画布。";
-  // 多开文档窗口时，用户切到别的画布：那张画不归这次录制，插件不取图
   const stateText = !s.connected
     ? idle
     : !s.capturing
@@ -139,19 +132,16 @@ const lapsit = createLapsit({
 try {
   document.getElementById("launch").addEventListener("click", () => lapsit.launchRecorder());
 } catch (e) {
-  // 面板还没加载时没有按钮
 }
 
 try {
   action.addNotificationListener(["historyStateChanged"], () => lapsit.onEdit());
 } catch (e) {
-  // 通知收不到也没关系，lapsit.js 每秒还会看一次历史记录
 }
 
 try {
   uxp.entrypoints.setup({ panels: { status: { show() { render(lapsit.status()); } } } });
 } catch (e) {
-  // 面板接口在旧版本上可能不同，不影响后台读取
 }
 
 lapsit.start();

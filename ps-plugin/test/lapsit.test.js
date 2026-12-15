@@ -1,4 +1,5 @@
-// lapsit.js 的逻辑测试：假的 WebSocket、假的时钟、假的 Photoshop。运行：node --test ps-plugin/test
+// Tests for the Photoshop plugin logic
+
 const test = require("node:test");
 const assert = require("node:assert");
 const { createLapsit, pyramidSize } = require("../lapsit.js");
@@ -27,7 +28,6 @@ function harness() {
       this.readyState = 3;
       this.onclose();
     }
-    // 连不上（录制服务没在运行）
     fail() {
       this.readyState = 3;
       this.onerror();
@@ -69,7 +69,6 @@ function harness() {
     },
     rememberRecorderPath: (p) => remembered.push(p),
   };
-  // 往前拨时钟，到点的定时器依次执行，并等异步的取图跑完
   async function advance(ms) {
     const end = clock.t + ms;
     for (;;) {
@@ -127,7 +126,6 @@ test("开始录先取一张，之后每笔最多每 2 秒一张，停笔后的�
   assert.deepStrictEqual(frames[0], { type: "frame", width: 2, height: 1, components: 3, doc_id: 7, doc_title: "sky.psd" });
   assert.strictEqual(ws.binaries().length, 1);
 
-  // 连续画 3 秒，每 100ms 一笔
   for (let i = 0; i < 30; i++) {
     h.doc.historyId += 1;
     l.onEdit();
@@ -135,7 +133,6 @@ test("开始录先取一张，之后每笔最多每 2 秒一张，停笔后的�
   }
   const during = h.grabs.length;
   assert.ok(during >= 2 && during <= 3, `画的时候取了 ${during} 次`);
-  // 停笔：最后一笔要在间隔到了以后补上
   await h.advance(3000);
   assert.strictEqual(h.grabs[h.grabs.length - 1].historyId, h.doc.historyId);
   const total = h.grabs.length;
@@ -203,7 +200,6 @@ test("只取录制服务指定的那张画，切到别的画布不发帧", async
   assert.strictEqual(h.grabs.length, 1, "开录先取正在录的那张");
   assert.strictEqual(l.status().otherDoc, false);
 
-  // 同一个 PS 里切到另一张画布：activeDocument 变了，但那张画不归这次录制
   h.doc.id = 9;
   h.doc.title = "moon.psd";
   h.doc.historyId = 1;
@@ -213,7 +209,6 @@ test("只取录制服务指定的那张画，切到别的画布不发帧", async
   assert.strictEqual(ws.json().filter((m) => m.type === "frame").length, 1);
   assert.strictEqual(l.status().otherDoc, true);
 
-  // 切回正在录的那张：接着取
   h.doc.id = 7;
   h.doc.title = "sky.psd";
   h.doc.historyId = 2;
@@ -233,7 +228,6 @@ test("录制服务换到另一个窗口的画布时，按新文档取一张", as
   await h.advance(400);
   assert.strictEqual(h.grabs.length, 1);
 
-  // 用户选了另一个窗口：服务把要录的文档换成 moon，PS 里激活的正是 moon
   h.doc.id = 9;
   h.doc.title = "moon.psd";
   h.doc.historyId = 3;
@@ -291,7 +285,6 @@ test("录制服务给了文档 ID 时按 ID 认：同名的另一张画不取", 
   await h.advance(400);
   assert.strictEqual(h.grabs.length, 1);
 
-  // 另一个文件夹里也叫 sky.psd 的画
   h.doc.id = 8;
   h.doc.historyId = 5;
   l.onEdit();
@@ -299,7 +292,6 @@ test("录制服务给了文档 ID 时按 ID 认：同名的另一张画不取", 
   assert.strictEqual(h.grabs.length, 1, "同名不同文档不取");
   assert.strictEqual(l.status().otherDoc, true);
 
-  // 另存为改了名，但还是那张画（ID 不变）
   h.doc.id = 7;
   h.doc.title = "sky final.psd";
   h.doc.historyId = 6;
@@ -326,22 +318,18 @@ test("连不上时把录制服务拉起来，连上之前不重复拉", async ()
   await h.advance(0);
   assert.strictEqual(h.launches.length, 1);
   assert.strictEqual(l.status().launching, true);
-  // 录制服务还在启动，重连又失败了：不再拉
   await h.advance(900);
   h.sockets[h.sockets.length - 1].fail();
   await h.advance(5000);
   for (const s of h.sockets) if (s.readyState === 0) s.fail();
   assert.strictEqual(h.launches.length, 1);
-  // 连上了
   await h.advance(20000);
   const ws = h.sockets[h.sockets.length - 1];
   ws.open();
   assert.strictEqual(l.status().connected, true);
   assert.strictEqual(l.status().launching, false);
-  // 同一时刻只有一个连接
   assert.strictEqual(h.sockets.filter((s) => s.readyState === 0 || s.readyState === 1).length, 1);
 
-  // 之后录制服务崩了：再拉一次
   ws.fail();
   await h.advance(0);
   assert.strictEqual(h.launches.length, 1, "连上过的连接断开不算启动失败");

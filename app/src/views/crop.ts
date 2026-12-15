@@ -1,5 +1,4 @@
-// 画布区域框选：在这个软件最近一次窗口录制的画面上拖一个框，以后只录框里的部分（不录工具栏和面板）。
-// 存的是相对窗口的 0–1 坐标，窗口大小变了也能用。
+// Canvas area selection
 
 import { api, fileSrc, type Binding, type RelRect } from '../api';
 import { button, el } from '../dom';
@@ -15,7 +14,6 @@ export async function pickCrop(binding: Binding): Promise<RelRect | null | undef
     const body: (Node | string)[] = [];
 
     if (binding.crop) {
-      // 已经设过区域：存下来的窗口帧是裁剪过的，不能在上面重新框选
       save.hidden = true;
       body.push(
         el('p', {}, [

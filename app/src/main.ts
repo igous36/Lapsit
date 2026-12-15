@@ -1,3 +1,5 @@
+// Frontend entry
+
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/500.css';
 import '@fontsource/inter/600.css';
@@ -27,14 +29,12 @@ export interface View {
 
 async function main(): Promise<void> {
   if (!inTauri && import.meta.env.DEV) {
-    // 浏览器里调界面：装上假数据（发布版不打包 mock.ts）
     const mock = await import('./mock');
     useMock(mock.mock);
   }
   window.addEventListener('error', (e) => void api.logError(String(e.message)).catch(() => {}));
   window.addEventListener('unhandledrejection', (e) => void api.logError(String(e.reason)).catch(() => {}));
   initTheme();
-  // 新开的窗口、下次启动先用对应的底色，避免先闪一下浅灰
   if (inTauri) onThemeChange((t) => void api.setDarkHint(t === 'dark').catch(() => {}));
   await initRecorder();
 
@@ -48,10 +48,7 @@ async function main(): Promise<void> {
     app.append(strip.root);
     strip.writeWordmark();
     initUpdates();
-    // 装了 Photoshop 却没装插件（首次安装后第一次打开、或插件随更新有了新版本）：提示安装
-    // Krita 同理（两个提示依次弹，不叠在一起）
     window.setTimeout(() => void offerPluginInstall().then(() => offerKritaPluginInstall()), 1200);
-    // Artikit 小组件带 --open-artwork 打开时，直接开那张作品的窗口
     const link = await api.takeLink().catch(() => null);
     if (link) openArtwork(link.artwork);
     return;
@@ -88,7 +85,6 @@ async function main(): Promise<void> {
     return;
   }
 
-  // 画布区域框选：框选完存设置、关窗口
   const shell = el('div', { class: 'win win--crop' }, [winbar('画布区域'), el('main', { class: 'win__body' })]);
   app.append(shell);
   try {

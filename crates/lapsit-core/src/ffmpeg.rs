@@ -1,6 +1,4 @@
-//! ffmpeg：拼参数、探测编码器、读进度、带回退地跑导出。
-//!
-//! ffmpeg 只在导出时启动，平时不常驻。显卡硬件编码器优先（快），失败就退回 libx264。
+// ffmpeg arguments, encoder probing and progress
 
 use crate::plan::{ffconcat, Fill, RenderPlan};
 use std::io::{BufRead, BufReader, Read};
@@ -11,15 +9,10 @@ use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoder {
-    /// 软件编码，哪里都能用。
     X264,
-    /// NVIDIA。
     Nvenc,
-    /// Intel Quick Sync。
     Qsv,
-    /// AMD。
     Amf,
-    /// 循环 GIF。
     Gif,
 }
 
@@ -35,15 +28,11 @@ impl Encoder {
     }
 
     fn args(self) -> Vec<&'static str> {
-        // 标成 BT.709、有限范围（和滤镜里的转换一致）。不标的话显卡编码器会照搬 JPEG 的全范围，
-        // 有的播放器和网站会显示得发灰或偏色。
         let mp4 = [
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-movflags",
             "+faststart",
         ];
         let mut a: Vec<&'static str> = match self {
-            // 线程数和前瞻帧数压低：默认按核数开线程、前瞻 40 帧，3000×2000 时要占 1.5 GB 左右，
-            // 开着 PS 时实测申请内存失败。4 线程、前瞻 10 帧约 0.65 GB；延时视频画面变化慢，画质看不出差别。
             Encoder::X264 => vec![
                 "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-threads", "4", "-rc-lookahead", "10", "-pix_fmt",
                 "yuv420p",
@@ -62,7 +51,6 @@ impl Encoder {
     }
 }
 
-/// 视频导出时按这个顺序试，排在前面的更快。
 pub const VIDEO_PREFERENCE: [Encoder; 4] = [Encoder::Nvenc, Encoder::Qsv, Encoder::Amf, Encoder::X264];
 
 #[derive(Debug, thiserror::Error)]
@@ -81,7 +69,6 @@ pub enum FfmpegError {
     Cancelled,
 }
 
-/// 解析 `ffmpeg -encoders` 的输出。
 pub fn parse_encoders(text: &str) -> Vec<Encoder> {
     let names: Vec<&str> = text
         .lines()
@@ -110,13 +97,11 @@ fn command(ffmpeg: &Path) -> Command {
     c
 }
 
-/// 这个 ffmpeg 编进了哪些我们用得上的编码器（编进去不代表有对应显卡，真正能不能用要跑了才知道）。
 pub fn probe_encoders(ffmpeg: &Path) -> Result<Vec<Encoder>, FfmpegError> {
     let out = command(ffmpeg).args(["-hide_banner", "-encoders"]).stdin(Stdio::null()).output().map_err(FfmpegError::Spawn)?;
     Ok(parse_encoders(&String::from_utf8_lossy(&out.stdout)))
 }
 
-/// 找 ffmpeg：先看给定的路径，再看环境变量 LAPSIT_FFMPEG，最后在 PATH 里找。
 pub fn locate(candidates: &[PathBuf]) -> Option<PathBuf> {
     let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
     let env = std::env::var_os("LAPSIT_FFMPEG").map(PathBuf::from);
@@ -124,7 +109,6 @@ pub fn locate(candidates: &[PathBuf]) -> Option<PathBuf> {
     candidates.iter().cloned().chain(env).chain(path_dirs.into_iter().flatten()).find(|p| p.is_file())
 }
 
-/// 滤镜：缩放到画幅、补边（模糊垫底或纯色）、转成固定帧率。
 pub fn filter_graph(plan: &RenderPlan, encoder: Encoder) -> String {
     let (w, h, fps) = (plan.out_width, plan.out_height, plan.fps);
     let fit = format!("scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos");
@@ -146,15 +130,10 @@ pub fn filter_graph(plan: &RenderPlan, encoder: Encoder) -> String {
     };
     match encoder {
         Encoder::Gif => format!("{body},split[ga][gb];[ga]palettegen=stats_mode=diff[gp];[gb][gp]paletteuse=dither=bayer:bayer_scale=4[v]"),
-        // JPEG 是 BT.601 全范围，转成视频通用的 BT.709 有限范围
         _ => format!("{body},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v]"),
     }
 }
 
-/// 完整的 ffmpeg 参数。
-///
-/// 清单末尾重复了最后一帧，旧版 ffmpeg（6.x）才会算上最后一帧的时长；新版（7、8）会把重复的那一行也算进片长，
-/// 多出来一段。所以输出再用 `-t` 截到计划的片长，各版本结果一致。
 pub fn build_args(plan: &RenderPlan, concat_path: &Path, out_path: &Path, encoder: Encoder) -> Vec<String> {
     let mut a: Vec<String> = [
         "-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-progress", "pipe:1", "-nostats", "-f", "concat", "-safe",
@@ -164,7 +143,6 @@ pub fn build_args(plan: &RenderPlan, concat_path: &Path, out_path: &Path, encode
     .map(String::from)
     .collect();
     a.push(concat_path.to_string_lossy().into_owned());
-    // 滤镜默认按核数开线程，每个线程都带着整幅的帧缓存，大画幅时很占内存
     a.extend(["-filter_complex_threads", "4"].map(String::from));
     a.push("-filter_complex".into());
     a.push(filter_graph(plan, encoder));
@@ -176,7 +154,6 @@ pub fn build_args(plan: &RenderPlan, concat_path: &Path, out_path: &Path, encode
     a
 }
 
-/// 读 `-progress pipe:1` 的输出，换算成 0–1 的进度。
 pub struct ProgressParser {
     total_us: f64,
 }
@@ -199,12 +176,10 @@ impl ProgressParser {
     }
 }
 
-/// 跑一次 ffmpeg，边跑边回调进度。
 pub fn run(ffmpeg: &Path, args: &[String], total_secs: f64, encoder: Encoder, on_progress: impl FnMut(f32)) -> Result<(), FfmpegError> {
     run_cancellable(ffmpeg, args, total_secs, encoder, &AtomicBool::new(false), on_progress)
 }
 
-/// 同 [`run`]，`cancel` 变成 true 时结束 ffmpeg，返回 [`FfmpegError::Cancelled`]。
 pub fn run_cancellable(
     ffmpeg: &Path,
     args: &[String],
@@ -228,7 +203,6 @@ pub fn run_cancellable(
     });
     let parser = ProgressParser::new(total_secs);
     let stdout = child.stdout.take().expect("已设成 piped");
-    // 读进度放在单独的线程里，这里每 100ms 看一次要不要取消（ffmpeg 卡住不出进度时也能停）
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     let out_thread = std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -267,7 +241,6 @@ pub fn run_cancellable(
     }
 }
 
-/// 导出：写清单，按顺序试编码器，返回实际用的那个。
 pub fn export(
     ffmpeg: &Path,
     plan: &RenderPlan,
@@ -278,7 +251,6 @@ pub fn export(
     export_cancellable(ffmpeg, plan, out_path, encoders, &AtomicBool::new(false), on_progress)
 }
 
-/// 同 [`export`]，可以中途取消；取消时删掉没写完的输出文件。
 pub fn export_cancellable(
     ffmpeg: &Path,
     plan: &RenderPlan,

@@ -1,3 +1,5 @@
+// Tests for theme
+
 import { describe, expect, it } from 'vitest';
 import { resolveTheme } from './theme';
 import { STOP_PX, THEME_STOPS, stopAt } from './theme-switch';

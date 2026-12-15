@@ -1,17 +1,4 @@
-//! 帧仓库：以作品为单位，一张画跨多天、多次录制接成一条时间线。
-//!
-//! ```text
-//! <仓库根>/artworks/<作品 id>/
-//!   artwork.json
-//!   sessions/<开始时间>/
-//!     session.json        会话信息；closed=false 说明还在录或上次没正常结束
-//!     index.jsonl         每帧一行，只追加
-//!     frames/000001.jpg   原分辨率（长边超过上限才缩）
-//!     thumbs/000001.jpg   256px 小图
-//! ```
-//!
-//! 写入不丢的做法：帧先写 `.tmp` 再改名；索引追加写并刷盘；
-//! 打开仓库时把没正常结束的会话修好（去掉半行索引、去掉没有文件的帧、补上结束时间）。
+// Frame store
 
 use crate::activity::Interval;
 use serde::{Deserialize, Serialize};
@@ -43,13 +30,9 @@ fn io_err(path: &Path) -> impl FnOnce(io::Error) -> StoreError + '_ {
 pub struct ArtworkMeta {
     pub id: String,
     pub name: String,
-    /// 绘画软件的进程名，比如 Photoshop.exe。
     pub app: String,
-    /// 认作品用的键，同一张画每次都一样。
     pub key: String,
     pub created_ms: u64,
-    /// 已合并到另一张作品（见 [`Store::merge_artworks`]）。目录里只留这个文件，
-    /// 以后再录到同一个键时，录制服务直接接到合并后的作品上。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_into: Option<String>,
 }
@@ -58,12 +41,10 @@ pub struct ArtworkMeta {
 pub struct SessionMeta {
     pub id: String,
     pub artwork_id: String,
-    /// 来源：window（窗口捕获）、photoshop、sai2、import……
     pub source: String,
     pub started_ms: u64,
     pub ended_ms: Option<u64>,
     pub closed: bool,
-    /// 上次没正常结束，打开仓库时修过。
     #[serde(default)]
     pub recovered: bool,
     pub frames: u64,
@@ -72,33 +53,25 @@ pub struct SessionMeta {
     pub intervals: Vec<Interval>,
 }
 
-/// 索引里的一行。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FrameEntry {
     pub seq: u64,
-    /// 捕获时间，Unix 毫秒。
     pub t_ms: u64,
-    /// 这次会话到这一帧为止的活跃时长。
     pub active_ms: u64,
-    /// 和上一帧相比变化格子的比例。
     pub diff: f32,
-    /// 视图跳动（缩放、平移、旋转）。
     pub view_jump: bool,
     pub width: u32,
     pub height: u32,
 }
 
-/// 读出来给导出、对比用的一帧。
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoredFrame {
     pub session_id: String,
-    /// 这帧所在会话的来源："window"（窗口捕获）或 "ps-plugin"（插件读的画布）。
     pub source: String,
     pub seq: u64,
     pub path: PathBuf,
     pub thumb_path: PathBuf,
     pub t_ms: u64,
-    /// 整个作品累计的活跃时长（之前各次会话加起来）。
     pub active_ms: u64,
     pub diff: f32,
     pub view_jump: bool,
@@ -106,7 +79,6 @@ pub struct StoredFrame {
     pub height: u32,
 }
 
-/// 打开仓库时修复的情况。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RecoveryReport {
     pub sessions_recovered: u32,
@@ -115,11 +87,9 @@ pub struct RecoveryReport {
 
 pub struct Store {
     root: PathBuf,
-    /// 写入方持有仓库锁，进程退出（包括崩溃）时系统自动释放。
     _lock: Option<File>,
 }
 
-/// 写 JSON：先写临时文件再改名，写到一半断电也不会留下坏文件。
 fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let tmp = path.with_extension("json.tmp");
     let bytes = serde_json::to_vec_pretty(value).expect("序列化不会失败");
@@ -138,7 +108,6 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
     serde_json::from_slice(&bytes).map_err(|source| StoreError::Json { path: path.to_path_buf(), source })
 }
 
-/// FNV-1a 64 位，作品 id 用，只要稳定，不需要抗碰撞到密码学级别。
 fn fnv1a(s: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in s.as_bytes() {
@@ -148,12 +117,10 @@ fn fnv1a(s: &str) -> u64 {
     h
 }
 
-/// Unix 毫秒转成 UTC 的 `YYYYMMDD-HHMMSS`。
 pub fn format_utc_compact(ms: u64) -> String {
     let secs = ms / 1000;
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
-    // Howard Hinnant 的 civil_from_days
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -172,8 +139,6 @@ fn frame_name(seq: u64) -> String {
 }
 
 impl Store {
-    /// 以写入方身份打开（没有就建）仓库：拿到仓库锁，并修复上次没正常结束的会话。
-    /// 同一时间只能有一个写入方（录制服务）。
     pub fn open(root: impl Into<PathBuf>) -> Result<(Store, RecoveryReport)> {
         let root = root.into();
         let artworks = root.join("artworks");
@@ -190,7 +155,6 @@ impl Store {
         Ok((store, report))
     }
 
-    /// 只读打开（命令行、导出、其他模块用）：不拿锁，不修复，正在录的会话照常读到已写完的帧。
     pub fn open_read_only(root: impl Into<PathBuf>) -> Result<Store> {
         let root = root.into();
         let artworks = root.join("artworks");
@@ -237,7 +201,6 @@ impl Store {
         read_json(&path)
     }
 
-    /// 同一个软件里同一个键的作品只有一个；没有就建。
     pub fn find_or_create_artwork(&self, app: &str, key: &str, name: &str, now_ms: u64) -> Result<ArtworkMeta> {
         let id = format!("{:016x}", fnv1a(&format!("{}\n{}", app.to_lowercase(), key)));
         let dir = self.artwork_dir(&id);
@@ -251,13 +214,11 @@ impl Store {
         Ok(meta)
     }
 
-    /// 顺着 `merged_into` 找到最终的作品（最多跟 8 层，防止手改出环）。
     fn resolve(&self, mut meta: ArtworkMeta) -> Result<ArtworkMeta> {
         for _ in 0..8 {
             let Some(next) = meta.merged_into.clone() else { return Ok(meta) };
             let path = self.artwork_dir(&next).join("artwork.json");
             if !path.exists() {
-                // 合并目标被删了：当成新作品重新开始
                 meta.merged_into = None;
                 write_json_atomic(&self.artwork_dir(&meta.id).join("artwork.json"), &meta)?;
                 fs::create_dir_all(self.artwork_dir(&meta.id).join("sessions")).map_err(io_err(&path))?;
@@ -275,7 +236,6 @@ impl Store {
         Ok(())
     }
 
-    /// 改作品的显示名。认作品用的键不变，以后录到同一张画还是这个作品。
     pub fn rename_artwork(&self, id: &str, name: &str) -> Result<ArtworkMeta> {
         Self::check_id(id)?;
         let name = name.trim();
@@ -288,19 +248,16 @@ impl Store {
         Ok(meta)
     }
 
-    /// 删除整个作品（所有会话和帧）。调用方要保证录制服务没在录它。
     pub fn delete_artwork(&self, id: &str) -> Result<()> {
         Self::check_id(id)?;
         let dir = self.artwork_dir(id);
         if !dir.join("artwork.json").exists() {
             return Err(StoreError::NoArtwork(id.to_string()));
         }
-        // 先删 artwork.json：删到一半失败时，剩下的目录不会再被当成作品列出来
         fs::remove_file(dir.join("artwork.json")).map_err(io_err(&dir))?;
         fs::remove_dir_all(&dir).map_err(io_err(&dir))
     }
 
-    /// 删除作品里的一次会话。调用方要保证这次会话已经结束。
     pub fn delete_session(&self, artwork_id: &str, session_id: &str) -> Result<()> {
         Self::check_id(artwork_id)?;
         Self::check_id(session_id)?;
@@ -317,9 +274,6 @@ impl Store {
         fs::remove_dir_all(&dir).map_err(io_err(&dir))
     }
 
-    /// 把 `src` 的全部会话并进 `dst`，接成一条时间线（比如没保存的文档后来存成了文件，被认成了两张画）。
-    /// `src` 只留一个带 `merged_into` 的 artwork.json，以后再录到它的键时直接接到 `dst`。
-    /// 调用方要保证录制服务没在录 `src`。返回移过去的会话数。
     pub fn merge_artworks(&self, src: &str, dst: &str) -> Result<usize> {
         Self::check_id(src)?;
         Self::check_id(dst)?;
@@ -339,7 +293,6 @@ impl Store {
         }
         for mut s in self.sessions(src)? {
             let from = self.session_dir(src, &s.id);
-            // 两边可能有同一秒开始的会话：目标里重名就加后缀
             let mut id = s.id.clone();
             let mut n = 2;
             while self.session_dir(dst, &id).exists() {
@@ -359,7 +312,6 @@ impl Store {
         Ok(moved)
     }
 
-    /// 开一次新的录制会话。
     pub fn begin_session(&self, artwork_id: &str, source: &str, now_ms: u64) -> Result<SessionWriter> {
         if !self.artwork_dir(artwork_id).join("artwork.json").exists() {
             return Err(StoreError::NoArtwork(artwork_id.to_string()));
@@ -393,7 +345,6 @@ impl Store {
         Ok(SessionWriter { dir, meta, index, next_seq: 1, last_t_ms: now_ms })
     }
 
-    /// 某个作品的全部会话，按开始时间排。
     pub fn sessions(&self, artwork_id: &str) -> Result<Vec<SessionMeta>> {
         let dir = self.artwork_dir(artwork_id).join("sessions");
         if !dir.exists() {
@@ -411,7 +362,6 @@ impl Store {
         Ok(out)
     }
 
-    /// 某个作品的全部帧，跨会话按时间排，活跃时长累计到整个作品。
     pub fn frames(&self, artwork_id: &str) -> Result<Vec<StoredFrame>> {
         let mut out = Vec::new();
         let mut base_active = 0u64;
@@ -440,14 +390,12 @@ impl Store {
         Ok(out)
     }
 
-    /// 某一时刻（或之前）最近的一帧，给 Blinkit 做“现在和一小时前”对比。早于第一帧时返回第一帧。
     pub fn frame_at(&self, artwork_id: &str, t_ms: u64) -> Result<Option<StoredFrame>> {
         let frames = self.frames(artwork_id)?;
         let idx = frames.partition_point(|f| f.t_ms <= t_ms);
         Ok(if idx == 0 { frames.into_iter().next() } else { frames.into_iter().nth(idx - 1) })
     }
 
-    /// 作品占了多少字节。
     pub fn usage_bytes(&self, artwork_id: &str) -> Result<u64> {
         fn walk(p: &Path) -> io::Result<u64> {
             let mut total = 0;
@@ -462,7 +410,6 @@ impl Store {
         walk(&dir).map_err(io_err(&dir))
     }
 
-    /// 修复所有 closed=false 的会话。
     fn recover(&self) -> Result<RecoveryReport> {
         let mut report = RecoveryReport::default();
         for art in self.artworks()? {
@@ -493,7 +440,6 @@ impl Store {
     }
 }
 
-/// 读索引。坏掉的最后一行（写到一半断电）跳过；返回条目和最后一个完好行之后的字节位置。
 fn read_index(path: &Path) -> Result<(Vec<FrameEntry>, u64)> {
     let f = match File::open(path) {
         Ok(f) => f,
@@ -513,7 +459,7 @@ fn read_index(path: &Path) -> Result<(Vec<FrameEntry>, u64)> {
         }
         pos += n as u64;
         if !line.ends_with('\n') {
-            break; // 没写完的一行
+            break;
         }
         match serde_json::from_str::<FrameEntry>(line.trim_end()) {
             Ok(e) => {
@@ -526,9 +472,7 @@ fn read_index(path: &Path) -> Result<(Vec<FrameEntry>, u64)> {
     Ok((entries, good_end))
 }
 
-/// 修一个会话目录，返回丢掉的帧数。
 fn repair_session_dir(dir: &Path) -> Result<u32> {
-    // 1. 删掉没改名完成的临时文件
     for sub in ["frames", "thumbs"] {
         let d = dir.join(sub);
         if let Ok(rd) = fs::read_dir(&d) {
@@ -539,7 +483,6 @@ fn repair_session_dir(dir: &Path) -> Result<u32> {
             }
         }
     }
-    // 2. 索引去掉坏行和没有文件的帧
     let index_path = dir.join("index.jsonl");
     let (entries, good_end) = read_index(&index_path)?;
     let file_len = fs::metadata(&index_path).map(|m| m.len()).unwrap_or(0);
@@ -563,7 +506,6 @@ fn rewrite_index(path: &Path, entries: &[FrameEntry]) -> Result<()> {
     fs::rename(&tmp, path).map_err(io_err(path))
 }
 
-/// 正在录的一个会话。只有录制服务的写入线程持有它。
 pub struct SessionWriter {
     dir: PathBuf,
     meta: SessionMeta,
@@ -572,7 +514,6 @@ pub struct SessionWriter {
     last_t_ms: u64,
 }
 
-/// 追加一帧时给的信息。
 pub struct NewFrame<'a> {
     pub jpeg: &'a [u8],
     pub thumb_jpeg: &'a [u8],
@@ -593,7 +534,6 @@ impl SessionWriter {
         &self.dir
     }
 
-    /// 追加一帧：图片先落盘，再写索引，索引里有的帧一定有文件。
     pub fn append(&mut self, f: NewFrame<'_>) -> Result<FrameEntry> {
         let seq = self.next_seq;
         let name = frame_name(seq);
@@ -624,14 +564,12 @@ impl SessionWriter {
         Ok(entry)
     }
 
-    /// 更新会话信息里的活跃时长（暂停时调用，崩溃后也能尽量准确）。
     pub fn checkpoint(&mut self, active_ms: u64, intervals: &[Interval]) -> Result<()> {
         self.meta.active_ms = active_ms;
         self.meta.intervals = intervals.to_vec();
         write_json_atomic(&self.dir.join("session.json"), &self.meta)
     }
 
-    /// 删掉某个时刻之后的帧（“删掉最近 N 分钟”）。返回删了几帧。
     pub fn drop_since(&mut self, cutoff_ms: u64) -> Result<usize> {
         let index_path = self.dir.join("index.jsonl");
         let (entries, _) = read_index(&index_path)?;
@@ -655,7 +593,6 @@ impl SessionWriter {
         Ok(gone.len())
     }
 
-    /// 正常结束会话。
     pub fn close(mut self, now_ms: u64, active_ms: u64, intervals: Vec<Interval>) -> Result<SessionMeta> {
         self.meta.ended_ms = Some(now_ms.max(self.last_t_ms));
         self.meta.active_ms = active_ms;
@@ -687,7 +624,6 @@ mod tests {
     #[test]
     fn utc_format() {
         assert_eq!(format_utc_compact(0), "19700101-000000");
-        // 2026-12-01 04:58:43 UTC
         assert_eq!(format_utc_compact(1_796_101_123_000), "20261201-045843");
         assert_eq!(format_utc_compact(951_782_400_000), "20000229-000000");
     }
@@ -713,7 +649,6 @@ mod tests {
         add(&mut w, 1_000, 0);
         add(&mut w, 3_000, 2_000);
         w.close(4_000, 3_000, vec![Interval { start_ms: 1_000, end_ms: 4_000 }]).unwrap();
-        // 第二天接着画
         let mut w = s.begin_session(&art.id, "window", 90_000_000).unwrap();
         add(&mut w, 90_000_000, 0);
         add(&mut w, 90_002_000, 2_000);
@@ -742,7 +677,6 @@ mod tests {
             add(&mut w, 3_000, 2_000);
             add(&mut w, 5_000, 4_000);
             sdir = w.dir().to_path_buf();
-            // 模拟崩溃：不 close；第 3 帧的图片丢了，索引末尾有半行，还有个临时文件
             fs::remove_file(sdir.join("frames/000003.jpg")).unwrap();
             let mut idx = OpenOptions::new().append(true).open(sdir.join("index.jsonl")).unwrap();
             idx.write_all(b"{\"seq\":4,\"t_ms\":").unwrap();
@@ -758,7 +692,6 @@ mod tests {
         assert_eq!(sess.active_ms, 2_000);
         assert!(!sdir.join("frames/000004.jpg.tmp").exists());
         assert_eq!(s.frames(&art_id).unwrap().len(), 2);
-        // 再打开一次什么都不用修
         drop(s);
         let (_, again) = Store::open(dir.path()).unwrap();
         assert_eq!(again, RecoveryReport::default());
@@ -789,7 +722,6 @@ mod tests {
         let art = s.find_or_create_artwork("ps", "k", "K", 0).unwrap();
         let mut w = s.begin_session(&art.id, "window", 0).unwrap();
         add(&mut w, 0, 0);
-        // 录制中，第二个写入方打不开；只读方能读到已写完的帧，且不会把会话“修”成已结束
         assert!(matches!(Store::open(dir.path()), Err(StoreError::Locked(_))));
         let ro = Store::open_read_only(dir.path()).unwrap();
         assert_eq!(ro.frames(&art.id).unwrap().len(), 1);
@@ -822,7 +754,6 @@ mod tests {
         w.close(2_000, 1_000, vec![]).unwrap();
         let mut w = s.begin_session(&saved.id, "ps-plugin", 10_000).unwrap();
         add(&mut w, 10_000, 0);
-        // 还在录的作品不能并出去
         assert!(s.merge_artworks(&saved.id, &untitled.id).is_err());
         w.close(10_000, 500, vec![]).unwrap();
 
@@ -839,7 +770,6 @@ mod tests {
         assert_eq!(frames.iter().map(|f| f.t_ms).collect::<Vec<_>>(), vec![1_000, 2_000, 10_000]);
         assert_eq!(frames.last().unwrap().active_ms, 1_000);
         assert!(frames.iter().all(|f| f.path.exists()));
-        // 以后再录到没保存的那张，直接接到合并后的作品上
         assert_eq!(s.find_or_create_artwork("ps", "untitled-1#7", "未标题-1", 99).unwrap().id, saved.id);
 
         let sess = s.sessions(&saved.id).unwrap();
@@ -847,7 +777,6 @@ mod tests {
         assert_eq!(s.frames(&saved.id).unwrap().len(), 1);
         s.delete_artwork(&saved.id).unwrap();
         assert!(s.artworks().unwrap().is_empty());
-        // 合并目标删了，原来的键重新当新作品
         let again = s.find_or_create_artwork("ps", "untitled-1#7", "未标题-1", 100).unwrap();
         assert_eq!(again.id, untitled.id);
         assert!(again.merged_into.is_none());

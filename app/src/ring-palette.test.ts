@@ -1,3 +1,5 @@
+// Tests for the ring palette
+
 import { describe, expect, it } from 'vitest';
 import { derivePalette, glowFor, pickPalette, SAMPLE_EVERY_MS, shouldSample } from './ring-palette';
 

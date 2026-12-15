@@ -1,4 +1,4 @@
-//! 把事件推给所有订阅的连接。断开的订阅者自动去掉。
+// Event broadcast to subscribers
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use lapsit_core::protocol::Event;
@@ -16,7 +16,6 @@ impl Broadcaster {
         rx
     }
 
-    /// 服务退出时调用：所有订阅的连接随之结束。
     pub fn close_all(&self) {
         self.subs.lock().expect("锁").clear();
     }

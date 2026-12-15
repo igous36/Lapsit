@@ -1,5 +1,4 @@
-// 主窗口“绘画软件”页：绑定的软件（打开文档时自动开始录制）。开关自动录制、移除、添加；
-// 画布区域要在画面上框选，窄条里放不下，点了开一个框选窗口（src/views/crop.ts）。
+// Painting apps panel
 
 import { api, errText, type Binding, type ConfigView } from '../api';
 import { button, el, I, iconButton, toggle } from '../dom';
@@ -7,7 +6,6 @@ import { toast } from '../overlay';
 import { onConfigChanged, saveConfig } from '../config';
 import { openCrop } from '../windows';
 
-/** 软件图标按进程名缓存（小写），切页、改设置重画时不闪 */
 const iconCache = new Map<string, Promise<string | null>>();
 
 function appIcon(process: string): Promise<string | null> {
@@ -16,13 +14,11 @@ function appIcon(process: string): Promise<string | null> {
   if (!p) {
     p = api.appIcon(process).catch(() => null);
     iconCache.set(key, p);
-    // 没读到（软件还没装好、没开过）：下次打开这一页再试
     void p.then((url) => url || iconCache.delete(key));
   }
   return p;
 }
 
-/** 行首的图标：先显示首字母，读到软件自己的图标再换上 */
 function iconBox(b: Binding): HTMLElement {
   const box = el('div', { class: 'app-row__icon', 'aria-hidden': 'true' }, [b.name.slice(0, 1).toUpperCase()]);
   void appIcon(b.process).then((url) => {
@@ -33,7 +29,6 @@ function iconBox(b: Binding): HTMLElement {
   return box;
 }
 
-/** 内置的几款（默认绑定）：本机没装、也没录过作品时不列出来。用户自己添加的总是列出 */
 const BUILTIN = ['photoshop.exe', 'sai2.exe', 'clipstudiopaint.exe', 'krita.exe'];
 
 export class AppsPanel {
@@ -41,7 +36,6 @@ export class AppsPanel {
   private list = el('div', { class: 'app-list' });
   private v: ConfigView | null = null;
   private saveTimer = 0;
-  /** 小写进程名 → 本机找得到 exe，或者已经有它录的作品 */
   private present = new Set<string>();
   private showMissing = false;
 
@@ -88,7 +82,6 @@ export class AppsPanel {
     this.render();
   }
 
-  /** 内置软件哪些在这台电脑上：找得到 exe（含运行过的记录），或者作品库里有它录的作品 */
   private async detect(): Promise<void> {
     const builtins = (this.v?.config.bindings ?? []).map((b) => b.process).filter((p) => BUILTIN.includes(p.toLowerCase()));
     const [installed, library] = await Promise.all([
@@ -150,7 +143,6 @@ export class AppsPanel {
     if (bindings.length === hidden.length && !this.showMissing) this.list.append(el('p', { class: 'panel__hint' }, ['未检测到支持的绘画软件。']));
     if (bindings.length === 0) this.list.replaceChildren(el('p', { class: 'panel__hint' }, ['尚未绑定绘画软件。']));
     if (hidden.length) {
-      // 检测漏了（比如免安装的软件还没打开过）也有地方打开
       const more = el('button', { type: 'button', class: 'link link--quiet app-list__more' }, [
         this.showMissing ? '隐藏未检测到的软件' : `显示未检测到的软件（${hidden.length}）`,
       ]);

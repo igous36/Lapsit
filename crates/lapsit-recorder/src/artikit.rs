@@ -1,9 +1,4 @@
-//! 接入 Artikit：录制状态写到 Artikit 公共目录的 `status/lapsit.json`，Artikit 主页上的 Lapsit 磁贴据此显示“录制中”；
-//! 作品、时长和缩略图写成小组件摘要 `shared/lapsit/feed.json`（见 feed.rs），在另一个线程里写，不耽误状态。
-//!
-//! 公共目录和 Artikit 仓库 crates/artikit-link 一致：Windows `%APPDATA%\Artikit`，环境变量 `ARTIKIT_HOME` 可以改。
-//! 格式很小，这里直接写 JSON，不依赖那个仓库。公共目录不存在（没装 Artikit 也没装 Lapsit 应用）时什么都不写。
-//! 写入是“先写临时文件再改名”，Artikit 不会读到写了一半的文件。
+// Writes recording status for Artikit
 
 use lapsit_core::activity::{PauseReason, RecState};
 use lapsit_core::protocol::{Event, Status};
@@ -12,9 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const ID: &str = "lapsit";
-/// 状态多久没刷新就算过期（录制服务崩了、没来得及清时，Artikit 不会一直显示“录制中”）
 const EXPIRE_MS: u64 = 10 * 60_000;
-/// 录制中每隔多久刷新一次过期时间
 const REFRESH_MS: u64 = 60_000;
 
 pub fn root() -> Option<PathBuf> {
@@ -44,7 +37,6 @@ pub fn pause_label(r: PauseReason) -> &'static str {
     }
 }
 
-/// 磁贴状态的 JSON；没在录时返回 None（清掉文件，磁贴回到安静状态）
 pub fn tile_json(s: &Status, now: u64) -> Option<serde_json::Value> {
     let name = s.artwork.as_ref().map(|a| a.name.as_str()).unwrap_or("");
     let (headline, live, caption) = match s.state {
@@ -61,7 +53,6 @@ pub fn tile_json(s: &Status, now: u64) -> Option<serde_json::Value> {
         "action": if live { json!({ "label": "暂停", "args": ["--pause"] }) } else { json!({ "label": "继续", "args": ["--resume"] }) },
     });
     if live {
-        // 磁贴上的计时从“现在减去已活跃时长”开始走，显示的就是本次会话的活跃时长
         v["elapsedFrom"] = json!(now.saturating_sub(s.active_ms));
     } else {
         let m = s.active_ms / 60_000;
@@ -70,7 +61,6 @@ pub fn tile_json(s: &Status, now: u64) -> Option<serde_json::Value> {
     Some(v)
 }
 
-/// 小组件摘要的写入线程：要写时发一个信号（攒着的只写一次），正在录的作品放在 current 里
 struct FeedTrigger {
     current: Arc<Mutex<Option<String>>>,
     tx: crossbeam_channel::Sender<()>,
@@ -113,13 +103,10 @@ impl FeedTrigger {
     }
 }
 
-/// 订阅录制服务的事件，持续更新磁贴状态和小组件摘要。退出（订阅断开）时清掉状态。
-/// store_dir 是帧仓库，data_dir 是 Lapsit 的数据目录（软件图标缓存在这里）
 pub fn spawn(events: crossbeam_channel::Receiver<Event>, store_dir: PathBuf, data_dir: PathBuf) {
     let Some(root) = root().filter(|r| r.is_dir()) else { return };
     let path = root.join("status").join(format!("{ID}.json"));
     let feed = FeedTrigger::spawn(&root, data_dir, store_dir);
-    // 启动时先写一次：装了新版、或者 Artikit 是后装的
     if let Some(f) = &feed {
         f.fire();
     }
@@ -144,7 +131,6 @@ pub fn spawn(events: crossbeam_channel::Receiver<Event>, store_dir: PathBuf, dat
             match e {
                 Event::State(s) => {
                     write(&s, &mut last_write);
-                    // 换了作品、开始或停止录制：摘要里的“正在录的作品”跟着变
                     if let Some(f) = &feed {
                         let id =
                             (s.state != RecState::Idle).then(|| s.artwork.as_ref().map(|a| a.id.clone())).flatten();
@@ -161,7 +147,6 @@ pub fn spawn(events: crossbeam_channel::Receiver<Event>, store_dir: PathBuf, dat
                             write(s, &mut last_write);
                         }
                     }
-                    // 录制中每分钟换一次封面、更新今天的时长
                     if let Some(f) = &feed {
                         if lapsit_core::now_ms().saturating_sub(*f.last.lock().expect("锁")) > REFRESH_MS {
                             f.fire();

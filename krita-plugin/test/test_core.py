@@ -1,4 +1,4 @@
-"""core.Lapsit 的节奏和协议，用假时钟、假连接测。运行：python -m unittest discover -s krita-plugin/test"""
+# Tests for the Krita plugin core
 
 import json
 import os
@@ -96,7 +96,6 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(w.conn.texts[0], {"type": "hello", "app_version": "5.2.9", "plugin_version": "0.1.0"})
         self.assertEqual(w.conn.texts[1], {"type": "documents", "active": 7, "docs": [{"id": 7, "title": "cat.kra"}]})
         self.assertEqual(w.remembered, "C:\\L\\lapsit-recorder.exe")
-        # 文档列表没变不再报，变了再报
         lap.poll_docs()
         self.assertEqual(len([m for m in w.conn.texts if m["type"] == "documents"]), 1)
         w.docs = [w.doc, {"id": 8, "title": "未保存画布 1"}]
@@ -111,12 +110,10 @@ class CoreTest(unittest.TestCase):
         f = w.frames()[0]
         self.assertEqual((f["width"], f["height"], f["components"], f["doc_id"], f["doc_title"]), (2, 1, 4, 7, "cat.kra"))
         self.assertEqual(w.conn.binaries[0], b"\x01\x02\x03\xff" * 2)
-        # 一直在画、两笔之间只空 200ms：不读（会卡正在画的那一笔）
         for _ in range(15):
             lap.on_input()
             w.run(lap, 200)
         self.assertEqual(len(w.frames()), 1)
-        # 停手：最后一笔之后 400ms 内不读（循环里已经过了 200ms），之后读一次，3 秒后再补读一次
         w.run(lap, 100)
         self.assertEqual(len(w.frames()), 1)
         w.run(lap, 200)
@@ -131,14 +128,12 @@ class CoreTest(unittest.TestCase):
         lap = started(w, pace="balanced", doc_title="cat.kra", doc_id=7)
         w.run(lap, 3000)
         n = len(w.frames())
-        # 快速连画：每笔之间只空 100ms，10 秒里还是大约每 2 秒一帧
         for _ in range(40):
             lap.on_input()
             w.run(lap, 100)
-            w.t += 150  # 按着笔画 150ms（这段时间不 tick 也一样，笔按着时不读）
+            w.t += 150
         got = len(w.frames()) - n
         self.assertTrue(4 <= got <= 6, got)
-        # 停笔：0.15 秒后就读
         lap.on_input()
         w.t = max(w.t, lap.last_grab + 2000)
         lap.last_input = w.t
@@ -155,11 +150,9 @@ class CoreTest(unittest.TestCase):
         lap = started(w, pace="frames", env=env, doc_title="cat.kra", doc_id=7)
         w.run(lap, 3000)
         n = len(w.frames())
-        # 一笔按着画 10 秒：照样每 2 秒一帧
         down["v"] = True
         w.run(lap, 10000)
         self.assertTrue(4 <= len(w.frames()) - n <= 5, len(w.frames()) - n)
-        # 平衡档笔按着不读
         w2 = World()
         env2 = w2.env()
         env2["pointer_down"] = lambda: True
@@ -172,7 +165,6 @@ class CoreTest(unittest.TestCase):
         lap = started(w, doc_title="cat.kra", doc_id=7)
         w.run(lap, 3000)
         n = len(w.frames())
-        # 一直画，每笔之间空 350ms：过了 4 秒才在空当里读，之后照常按间隔
         for _ in range(30):
             lap.on_input()
             w.run(lap, 350)
@@ -237,7 +229,6 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(w.frames(), [])
         self.assertEqual(w.grabs, 0, "别的画布连读都不读")
         self.assertTrue(lap.status["other_doc"])
-        # 切到要录的那张：马上取一张
         w.doc = {"id": 9, "title": "dog.kra"}
         w.run(lap, 100)
         self.assertEqual(len(w.frames()), 1)
@@ -255,7 +246,6 @@ class CoreTest(unittest.TestCase):
         lap = started(w, doc_title="[未保存]")
         w.run(lap, 200)
         self.assertEqual(len(w.frames()), 1)
-        # 有文件名的就得对上
         w2 = World()
         lap2 = started(w2, doc_title="dog.kra")
         w2.run(lap2, 2000)
@@ -273,7 +263,6 @@ class CoreTest(unittest.TestCase):
         w.up = True
         w.run(lap, 16000)
         self.assertTrue(lap.status["connected"])
-        # 断开后重连，不再拉起
         w.on_message("closed", None)
         lap.tick()
         self.assertFalse(lap.status["connected"])

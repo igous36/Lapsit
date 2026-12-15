@@ -1,5 +1,4 @@
-// 设置窗口。录制服务的设置改了马上存；录制服务在待机时自动重启让它生效，在录制时提示稍后重启（config.ts）。
-// 绑定的绘画软件在主窗口的“绘画软件”页，这里不重复。
+// Settings window
 
 import { api, errText, type Config, type ConfigView, type ExportDir, type FfmpegInfo, type KritaPace, type KritaPluginStatus, type PluginStatus, type Prefs } from '../api';
 import { button, el, I, segmented, select, svgIcon, toggle } from '../dom';
@@ -18,7 +17,6 @@ declare const __APP_VERSION__: string;
 
 type TabId = 'record' | 'storage' | 'plugins' | 'export' | 'general';
 
-/** 标签页：每页一句说明，下面是若干分区 */
 const TABS: { id: TabId; label: string; desc: string; sections: [string, string][] }[] = [
   {
     id: 'record',
@@ -77,7 +75,6 @@ export class SettingsView implements View {
   show(): void {
     void this.load();
     this.unsubUpdate = updater.subscribe(() => this.renderSection('update'));
-    // 启动时的提示里装好了插件：刷新状态
     this.unsubPlugin = onPluginChange(() => void this.refreshPlugin());
     let lastKind = '';
     this.unsub = subscribe((s) => {
@@ -87,7 +84,6 @@ export class SettingsView implements View {
       this.renderService();
     });
     onPendingRestart((p) => (p ? this.showRestartBar() : (this.restartBar.hidden = true)));
-    // 主窗口里改了绑定的软件、框选了画布区域：重新读，免得拿旧的设置覆盖回去
     void onConfigChanged(() => {
       void api.config().then((v) => {
         this.v = v;
@@ -120,7 +116,6 @@ export class SettingsView implements View {
       return;
     }
     this.render();
-    // 慢一点的放后面
     void api.ffmpegInfo().then((f) => {
       this.ff = f;
       this.renderSection('ffmpeg');
@@ -147,13 +142,11 @@ export class SettingsView implements View {
     return this.v!.config;
   }
 
-  /** 改了录制服务的设置：存盘，按需重启录制服务 */
   private commit(): void {
     clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => void saveConfig(this.cfg), 300);
   }
 
-  /** 滚到某个分区（主窗口里点“更新”、插件提示等跳过来） */
   scrollTo(id: string): void {
     if (!this.v) {
       this.pendingSection = id;
@@ -182,7 +175,6 @@ export class SettingsView implements View {
   private tab: TabId = 'record';
   private tabBtns = new Map<TabId, HTMLButtonElement>();
 
-  /** 一个分区：表头一样的细行（分区名），下面是设置项 */
   private section(id: string, title: string): HTMLElement {
     const body = el('div', { class: 'set-list__body' });
     const sec = el('section', { class: 'set-list', id: `s-${id}` }, [el('div', { class: 'set-list__head' }, [el('h2', {}, [title])]), body]);
@@ -197,7 +189,6 @@ export class SettingsView implements View {
     ]);
   }
 
-  /** 只读的值：等宽小标签 */
   private value(text: string): HTMLElement {
     return el('span', { class: 'value-chip mono' }, [text]);
   }
@@ -488,7 +479,6 @@ export class SettingsView implements View {
     if (p) rows.push(this.row('本机 Photoshop', this.value(p.photoshop.length ? p.photoshop.join('、') : '未检测到')));
     const err = pluginError();
     if (err) {
-      // 装不上时给手动安装的路：打开插件文件夹，用管理员 PowerShell 运行里面的 install-sideload.ps1
       const links = el('div', { class: 'inline' });
       for (const [what, label] of [
         ['plugin', '插件文件夹'],
@@ -570,7 +560,6 @@ export class SettingsView implements View {
       frames: '落笔期间也按取帧间隔读取画布，帧数最全；每次读取会使 Krita 短暂停顿。',
     };
     rows.push(this.row('取帧节奏', pace, paceHint[this.cfg.plugin.krita_pace ?? 'balanced']));
-    // 开关和读图长边上限与 Photoshop 插件共用
     rows.push(this.row('读图设置', null, '“使用插件读取画布”和“读图长边上限”与 Photoshop 插件共用。'));
     return rows;
   }
@@ -660,7 +649,6 @@ export class SettingsView implements View {
   }
 
   private generalRows(): HTMLElement[] {
-    // 和 Peekit 同一个拨动开关：浅色 ｜ 跟随系统 ｜ 深色
     const ts = new ThemeSwitch((p) => setThemePref(p));
     ts.set(themePref());
     this.unsubTheme?.();

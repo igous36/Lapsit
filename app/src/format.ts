@@ -1,6 +1,5 @@
-// 数字、时长、大小、日期的显示格式。
+// Number, duration, size and date formatting
 
-/** 活跃时长：1:02:03 或 12:03 */
 export function duration(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(s / 3600);
@@ -10,7 +9,6 @@ export function duration(ms: number): string {
   return h > 0 ? `${h}:${mm}:${String(sec).padStart(2, '0')}` : `${mm}:${String(sec).padStart(2, '0')}`;
 }
 
-/** 较长的时长用中文单位：2 小时 15 分、45 分、30 秒 */
 export function durationWords(ms: number): string {
   const min = Math.floor(ms / 60000);
   if (min < 1) return `${Math.max(0, Math.round(ms / 1000))} 秒`;
@@ -20,7 +18,6 @@ export function durationWords(ms: number): string {
   return m === 0 ? `${h} 小时` : `${h} 小时 ${m} 分`;
 }
 
-/** 秒数（导出片长）：30 秒、1 分 05 秒 */
 export function seconds(s: number): string {
   if (s < 60) return `${s.toFixed(s < 10 && s % 1 !== 0 ? 1 : 0)} 秒`;
   const m = Math.floor(s / 60);
@@ -45,13 +42,11 @@ export function count(n: number): string {
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/** 2026-12-03 14:05 */
 export function dateTime(ms: number): string {
   const d = new Date(ms);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** 今天 14:05、昨天 09:30、12-01、2025-11-30 */
 export function relativeDay(ms: number, now = Date.now()): string {
   const d = new Date(ms);
   const today = new Date(now);
@@ -66,7 +61,6 @@ export function relativeDay(ms: number, now = Date.now()): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-/** 进程名去掉 .exe，常见软件给个好认的名字 */
 export function appName(process: string | null | undefined): string {
   if (!process) return '';
   const known: Record<string, string> = {

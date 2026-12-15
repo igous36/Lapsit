@@ -1,7 +1,4 @@
-//! 写入线程：JPEG 编码和写盘都在这里，后台优先级，不和绘画软件抢 CPU 和磁盘。
-//!
-//! 帧消息排不进队列（磁盘太慢）就丢掉这一帧，绝不阻塞主循环；
-//! 开始、结束会话这类控制消息一定送到。
+// Writer thread: JPEG encoding and disk writes
 
 use crate::broadcast::Broadcaster;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
@@ -30,7 +27,6 @@ enum Msg {
 pub struct Writer {
     tx: Sender<Msg>,
     handle: Option<JoinHandle<()>>,
-    /// 因为队列满被丢掉的帧数。
     pub dropped: Arc<AtomicU64>,
 }
 
@@ -55,7 +51,6 @@ impl Writer {
         rx.recv().expect("写入线程还在")
     }
 
-    /// 送一帧去编码写盘；队列满了返回 false。
     pub fn frame(&self, kept: Kept, active_ms: u64) -> bool {
         match self.tx.try_send(Msg::Frame { kept, active_ms }) {
             Ok(()) => true,
@@ -76,7 +71,6 @@ impl Writer {
         rx.recv().expect("写入线程还在")
     }
 
-    /// 结束会话，等前面排队的帧都写完。
     pub fn close(&self, now_ms: u64, active_ms: u64, intervals: Vec<Interval>) -> Option<SessionMeta> {
         let (reply, rx) = bounded(1);
         let _ = self.tx.send(Msg::Close { now_ms, active_ms, intervals, reply });

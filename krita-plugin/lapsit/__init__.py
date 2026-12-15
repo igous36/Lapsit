@@ -1,8 +1,8 @@
-"""Lapsit 延时录制：把 Krita 的画布合成图发给 Lapsit 录制服务。"""
+# Lapsit Krita plugin entry
 
 try:
     from krita import Krita, DockWidgetFactory, DockWidgetFactoryBase
-except ImportError:  # 不在 Krita 里（测试时只导入 core）
+except ImportError:
     Krita = None
 
 if Krita is not None:

@@ -1,9 +1,8 @@
-//! 文件位置：数据目录、录制服务的设置、录制服务的 exe、应用自己的偏好。
+// File locations
 
 use lapsit_recorder::config::{default_data_dir, Config};
 use std::path::{Path, PathBuf};
 
-/// 数据目录，和录制服务、命令行同一个：`%LOCALAPPDATA%\Artikit\Lapsit`
 pub fn data_dir() -> PathBuf {
     default_data_dir()
 }
@@ -20,7 +19,6 @@ pub fn store_dir(cfg: &Config) -> PathBuf {
     cfg.store_dir(&data_dir())
 }
 
-/// 帧仓库（只读打开，录制服务在写也能读）。还没录过时仓库目录不存在，返回 None
 pub fn open_store() -> Result<Option<lapsit_core::store::Store>, String> {
     let cfg = load_config()?;
     let dir = store_dir(&cfg);
@@ -32,7 +30,6 @@ pub fn open_store() -> Result<Option<lapsit_core::store::Store>, String> {
         .map_err(|e| e.to_string())
 }
 
-/// 应用下载的 ffmpeg 放这里（命令行 `lapsit export` 也会找这个位置）
 pub fn ffmpeg_dir() -> PathBuf {
     data_dir().join("ffmpeg")
 }
@@ -45,7 +42,6 @@ fn exe_name(stem: &str) -> String {
     }
 }
 
-/// 录制服务的 exe：安装版和 Lapsit 放在一起；开发时在仓库的 target 目录里
 pub fn recorder_exe() -> Option<PathBuf> {
     let name = exe_name("lapsit-recorder");
     let exe = std::env::current_exe().ok()?;
@@ -54,7 +50,6 @@ pub fn recorder_exe() -> Option<PathBuf> {
     if beside.is_file() {
         return Some(beside);
     }
-    // 开发：app/src-tauri/target/<profile>/lapsit-app.exe → 仓库根目录的 target/{release,debug}
     let mut d: Option<&Path> = Some(dir);
     while let Some(p) = d {
         for profile in ["release", "debug"] {
@@ -68,7 +63,6 @@ pub fn recorder_exe() -> Option<PathBuf> {
     None
 }
 
-/// 原子写：先写临时文件再改名
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = path
         .parent()

@@ -1,7 +1,4 @@
-//! 和录制服务打交道：订阅它的事件推给界面，转发控制请求，需要时把它拉起来。
-//!
-//! 录制服务是独立的后台进程（`lapsit-recorder.exe`），Lapsit 应用关掉、崩溃都不影响录制。
-//! 应用只是一个遥控器和作品库：连得上就显示状态，连不上就显示“录制服务未运行”，每 1.5 秒重试一次。
+// Recorder service bridge
 
 use crate::paths;
 use lapsit_core::protocol::{Event, Request, Response, Status, SOCKET_NAME};
@@ -12,7 +9,6 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
-/// 最近一次收到的状态（托盘、作品库判断“正在录这张”时用）
 #[derive(Default)]
 pub struct RecorderState {
     pub last: Mutex<Option<Status>>,
@@ -44,12 +40,10 @@ fn publish(app: &AppHandle, status: Option<Status>) {
     let _ = app.emit("recorder", Snapshot { running, status });
 }
 
-/// 后台线程：一直订阅录制服务的事件
 pub fn spawn_watcher(app: AppHandle) {
     std::thread::Builder::new()
         .name("lapsit-watch".into())
         .spawn(move || {
-            // 启动时、以及每次断开时告诉界面一次“未运行”，之后安静地重试
             let mut announced = false;
             loop {
                 let was_connected = watch_once(&app);
@@ -63,7 +57,6 @@ pub fn spawn_watcher(app: AppHandle) {
         .expect("开线程");
 }
 
-/// 连上并读事件，直到断开。连上过返回 true
 fn watch_once(app: &AppHandle) -> bool {
     let Ok(mut c) = Client::connect(SOCKET_NAME) else {
         return false;
@@ -118,7 +111,6 @@ fn watch_once(app: &AppHandle) -> bool {
     true
 }
 
-/// 发一个请求，等回复
 pub fn call(req: &Request) -> Result<Response, String> {
     let mut c = Client::connect(SOCKET_NAME).map_err(|_| "录制服务未运行".to_string())?;
     match c.request(req).map_err(|e| format!("录制服务无响应：{e}"))? {
@@ -131,7 +123,6 @@ pub fn is_running() -> bool {
     Client::connect(SOCKET_NAME).is_ok()
 }
 
-/// 当前状态（没运行返回 None）
 pub fn status() -> Option<Status> {
     match call(&Request::Status) {
         Ok(Response::Status(s)) => Some(s),
@@ -139,7 +130,6 @@ pub fn status() -> Option<Status> {
     }
 }
 
-/// 录制服务正在录这张作品时不能改它
 pub fn ensure_not_recording(app: &AppHandle, artwork_id: &str) -> Result<(), String> {
     let busy = app
         .state::<RecorderState>()
@@ -155,7 +145,6 @@ pub fn ensure_not_recording(app: &AppHandle, artwork_id: &str) -> Result<(), Str
     Ok(())
 }
 
-/// 启动录制服务（独立进程，Lapsit 关掉后照常运行）
 pub fn launch() -> Result<(), String> {
     if is_running() {
         return Ok(());
@@ -174,7 +163,6 @@ pub fn launch() -> Result<(), String> {
     }
     cmd.spawn()
         .map_err(|e| format!("启动录制服务失败（{}）：{e}", exe.display()))?;
-    // 等它把 IPC 建好
     for _ in 0..40 {
         if is_running() {
             return Ok(());
@@ -184,7 +172,6 @@ pub fn launch() -> Result<(), String> {
     Err("录制服务启动后无响应，详见录制日志".into())
 }
 
-/// 退出录制服务并等它真的退出
 pub fn shutdown_and_wait() -> Result<(), String> {
     if !is_running() {
         return Ok(());
@@ -211,7 +198,6 @@ pub fn recorder_snapshot(app: AppHandle) -> Snapshot {
     }
 }
 
-/// 控制请求：`{"cmd":"pause"}` 这样的 JSON，格式见 lapsit-core 的 protocol.rs
 #[tauri::command]
 pub async fn recorder_call(req: Request) -> Result<Response, String> {
     if matches!(req, Request::Subscribe) {
@@ -229,7 +215,6 @@ pub async fn recorder_launch() -> Result<(), String> {
         .map_err(|e| e.to_string())?
 }
 
-/// 改了设置以后重启录制服务，让它读到新设置
 #[tauri::command]
 pub async fn recorder_restart() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(|| {

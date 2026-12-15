@@ -1,4 +1,4 @@
-// 单张作品：回看（拖动、播放）、会话列表、导出、重命名、合并、删除。
+// Artwork detail window
 
 import { api, errText, fileSrc, framePath, type ArtworkDetail, type ArtworkSummary, type FrameRow } from '../api';
 import { button, el, I, iconButton, svgIcon } from '../dom';
@@ -24,7 +24,6 @@ export class DetailView {
   private sheet: ExportSheet;
 
   private d: ArtworkDetail | null = null;
-  /** 当前显示的帧（可能只含画布帧） */
   private frames: FrameRow[] = [];
   private canvasOnly = true;
   private playing = 0;
@@ -35,7 +34,6 @@ export class DetailView {
     private back: () => void,
     private changed: () => void,
     private allArtworks: () => ArtworkSummary[],
-    /** 在单独的作品窗口里：不要返回按钮（关窗口就是返回） */
     private standalone = false,
   ) {
     const backBtn = iconButton(I.back, '返回作品');
@@ -119,7 +117,6 @@ export class DetailView {
     );
     if (isRecording(s.id)) this.meta.append(el('span', { class: 'badge badge--live' }, ['录制中']));
 
-    // 来源切换：既有画布帧又有窗口帧时才显示
     this.sourceSwitch.replaceChildren();
     if (s.hasCanvas && s.hasWindow) {
       const cb = el('input', { type: 'checkbox' });
@@ -141,7 +138,6 @@ export class DetailView {
     this.range.max = String(Math.max(0, n - 1));
     this.range.disabled = n < 2;
     this.playBtn.disabled = n < 2;
-    // 会话分界线
     this.ticks.replaceChildren();
     for (let i = 1; i < n; i++) {
       if (this.frames[i].s !== this.frames[i - 1].s) {
@@ -162,7 +158,6 @@ export class DetailView {
     }
     this.range.value = String(i);
     this.range.style.setProperty('--p', `${(i / Math.max(1, this.frames.length - 1)) * 100}%`);
-    // 拖动、播放时用小图，停下 150ms 后换原图
     if (f.w > 0 && f.h > 0) this.img.style.setProperty('--ar', String(f.w / f.h));
     this.img.src = fileSrc(framePath(d, f, full ? 'frames' : 'thumbs'));
     clearTimeout(this.fullTimer);
@@ -177,7 +172,6 @@ export class DetailView {
     if (n < 2) return;
     let i = Number(this.range.value);
     if (i >= n - 1) i = 0;
-    // 预览最长约 20 秒，每秒 15 帧
     const step = Math.max(1, Math.ceil(n / 300));
     this.playBtn.replaceChildren(svgIcon(I.pause, 18));
     this.playBtn.setAttribute('aria-label', '暂停');
@@ -285,7 +279,6 @@ export class DetailView {
       await api.merge(d.summary.id, target);
       toast('已合并');
       this.changed();
-      // 单独的窗口：换成合并到的那张作品的窗口
       if (this.standalone) {
         openArtwork(target);
         this.back();

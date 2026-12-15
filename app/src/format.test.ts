@@ -1,3 +1,5 @@
+// Tests for formatting
+
 import { describe, expect, it } from 'vitest';
 import { appName, bytes, duration, durationWords, relativeDay, seconds } from './format';
 

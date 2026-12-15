@@ -1,37 +1,26 @@
-//! 和操作系统打交道的部分：找绘画软件的窗口、读窗口标题、看有没有输入、谁在前台。
-//!
-//! 主循环只认 [`Platform`] 这个接口，测试里换成假的实现。
+// OS integration: windows, titles, input
 
 use lapsit_core::activity::Presence;
 
-/// 一个要录的窗口。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TargetWindow {
-    /// 窗口句柄（HWND 的数值）。
     pub handle: u64,
     pub process: String,
     pub title: String,
 }
 
 pub trait Platform: Send {
-    /// 找某个进程最大的那个可见主窗口。
     fn find_window(&self, process: &str) -> Option<TargetWindow>;
-    /// 某个进程现在开着的所有可见顶层窗口，大的在前。
-    /// 同一个软件开着多个文档窗口时，用户从里面选录哪一个（见 `Request::Windows`）。
     fn windows(&self, process: &str) -> Vec<TargetWindow> {
         self.find_window(process).into_iter().collect()
     }
-    /// 前台窗口的句柄；拿不到返回 `None`。
     fn foreground_window(&self) -> Option<u64> {
         None
     }
-    /// 窗口的当前标题；窗口已经没了返回 `None`。
     fn window_title(&self, handle: u64) -> Option<String>;
-    /// 输入和前台情况。
     fn presence(&self, target: &TargetWindow, blocked_apps: &[String]) -> Presence;
 }
 
-/// 把当前线程设成后台优先级（CPU 和磁盘 IO 都让着绘画软件）。
 pub fn lower_current_thread_priority() {
     #[cfg(windows)]
     unsafe {
@@ -62,7 +51,6 @@ mod win {
         Window::from_raw_hwnd(handle as isize as *mut core::ffi::c_void).process_name().ok()
     }
 
-    /// 某个进程的所有可见顶层窗口，大的在前。面板、工具窗口会被 `is_valid` 过滤掉。
     fn windows_of(process: &str) -> Vec<TargetWindow> {
         let Ok(windows) = Window::enumerate() else { return Vec::new() };
         let mut found: Vec<(i64, TargetWindow)> = windows
@@ -116,7 +104,6 @@ mod win {
             };
             let fg = unsafe { GetForegroundWindow() };
             let fg_process = if fg.0.is_null() { None } else { process_of(fg.0 as isize as u64) };
-            // PS 的面板、对话框是单独的顶层窗口，所以按进程判断，不按窗口句柄
             let target_foreground = fg_process.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(&target.process));
             let blocked_foreground =
                 fg_process.as_deref().is_some_and(|p| blocked_apps.iter().any(|b| b.eq_ignore_ascii_case(p)));
@@ -125,7 +112,6 @@ mod win {
     }
 }
 
-/// 非 Windows 系统：找不到任何窗口。录制服务能跑起来（方便开发和测试 IPC），但不会录。
 #[cfg(not(windows))]
 pub struct UnsupportedPlatform;
 

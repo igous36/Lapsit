@@ -1,8 +1,4 @@
-"""最小的 WebSocket 客户端，只用标准库（Krita 自带的 Python 里不一定有 QtWebSockets）。
-
-只连本机的 Lapsit 录制服务：一次握手，收发文本和二进制消息，回 ping，处理关闭。
-客户端发的帧按协议要加掩码；这里用全 0 的掩码，载荷原样发出去，不用在 Python 里逐字节异或几十 MB 的画面。
-"""
+# Minimal WebSocket client
 
 import base64
 import os
@@ -28,7 +24,6 @@ def _recv_exact(sock, n):
 
 
 def _frame_header(opcode, length):
-    # FIN + opcode；MASK 位 + 长度；最后 4 字节是全 0 的掩码
     head = bytearray([0x80 | opcode])
     if length < 126:
         head.append(0x80 | length)
@@ -43,8 +38,6 @@ def _frame_header(opcode, length):
 
 
 class WsClient:
-    """一条到录制服务的连接。`on_message(kind, data)` 在读线程里调用：kind 是 "text"、"binary" 或 "closed"。"""
-
     def __init__(self, host, port, on_message, timeout=2.0):
         self._lock = threading.Lock()
         self._closed = False
@@ -73,7 +66,6 @@ class WsClient:
             status = resp.split(b"\r\n", 1)[0]
             if b" 101 " not in status + b" ":
                 raise WsError("握手被拒绝：" + status.decode(errors="replace"))
-            # 握手后多读到的字节（服务端紧接着发的第一条消息）
             self._pending = resp.split(b"\r\n\r\n", 1)[1]
             sock.settimeout(None)
         except Exception:
@@ -149,7 +141,6 @@ class WsClient:
         self._send(OP_BIN, data)
 
     def send_frame(self, header_text, data):
-        """帧头和像素连着发，中间不会插进别的消息。"""
         with self._lock:
             if self._closed:
                 raise WsError("连接已关闭")

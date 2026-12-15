@@ -1,4 +1,4 @@
-"""把 Krita 的接口接到 core.Lapsit 上，再把状态显示在“Lapsit 延时录制”面板里。"""
+# Krita extension and docker panel
 
 import json
 import os
@@ -8,7 +8,6 @@ import time
 
 from krita import DockWidget, Extension, Krita
 
-# 跟 Krita 用同一套 Qt 绑定：Krita 5 是 PyQt5，Krita 6 是 PyQt6（导入 krita 模块时已经加载了）
 _QT6 = "PyQt6.QtCore" in sys.modules and "PyQt5.QtCore" not in sys.modules
 
 if _QT6:
@@ -37,14 +36,11 @@ PLUGIN_VERSION = "0.1.1"
 PORT = 47811
 SETTINGS_GROUP = "lapsit"
 
-# 松开鼠标、抬笔、松开按键：落笔、撤销、菜单命令、图层面板里的操作都会有一个
 _RELEASE_EVENTS = frozenset((int(_Ev.MouseButtonRelease), int(_Ev.TabletRelease), int(_Ev.KeyRelease)))
 _PRESS_EVENTS = frozenset((int(_Ev.MouseButtonPress), int(_Ev.TabletPress)))
 _POINTER_RELEASE = frozenset((int(_Ev.MouseButtonRelease), int(_Ev.TabletRelease)))
-# 按下后这么久还没收到松开（事件丢了），就当已经松开
 _STUCK_MS = 30000
 
-# 进程里只有一个 Lapsit，面板通过它显示状态
 _instance = {"lapsit": None, "status": {}, "listeners": []}
 
 
@@ -52,13 +48,10 @@ def _now():
     return int(time.monotonic() * 1000)
 
 
-# ---- 文档 ----
-
 _unsaved_names = {}
 
 
 def _doc_id(doc):
-    """文档 ID：根节点的 UUID，文档开着期间不变。取前 13 位十六进制（52 位），JSON 里不会丢精度。"""
     try:
         u = doc.rootNode().uniqueId().toString().strip("{}").replace("-", "")
         return int(u[:13], 16)
@@ -67,7 +60,6 @@ def _doc_id(doc):
 
 
 def _doc_title(doc, doc_id):
-    """文件名（和窗口标题里的一样）；没保存过的画用“未保存画布 N”，同一张画编号不变。"""
     path = doc.fileName()
     if path:
         return os.path.basename(path)
@@ -94,7 +86,6 @@ def list_docs():
 
 
 def snapshot():
-    """当前文档的合成图（所有可见图层合起来，不含界面）。在主线程里调，只做从 Krita 取图这一步。"""
     doc = Krita.instance().activeDocument()
     if doc is None:
         raise RuntimeError("没有打开的文档")
@@ -105,7 +96,6 @@ def snapshot():
 
 
 def encode(img, max_edge):
-    """在后台线程里：平滑缩到长边不超过 max_edge，转成 sRGB 8 位 RGBA 字节。"""
     tw, th = fit_size(img.width(), img.height(), max_edge)
     if (img.width(), img.height()) != (tw, th):
         img = img.scaled(tw, th, _KEEP, _SMOOTH)
@@ -123,11 +113,8 @@ def grab(max_edge):
     return encode(snapshot(), max_edge)
 
 
-# ---- 录制服务的位置 ----
-
 
 def _recorder_path():
-    """录制服务每次连上都会告诉插件自己在哪；第一次还没连上过时，用 Lapsit 安装插件时写的 recorder.json。"""
     saved = Krita.instance().readSetting(SETTINGS_GROUP, "recorder_path", "")
     if saved and os.path.isfile(saved):
         return saved
@@ -151,7 +138,7 @@ def launch_recorder():
     path = _recorder_path()
     if not path:
         return "录制服务位置未知，请先打开一次 Lapsit"
-    flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP：Krita 关了它照常运行
+    flags = 0x00000008 | 0x00000200
     subprocess.Popen([path], creationflags=flags, close_fds=True, cwd=os.path.dirname(path))
     return ""
 
@@ -165,13 +152,11 @@ def _on_status(s):
     for f in list(_instance["listeners"]):
         try:
             f(s)
-        except RuntimeError:  # 面板已经关掉
+        except RuntimeError:
             _instance["listeners"].remove(f)
 
 
 class _InputFilter(QObject):
-    """整个 Krita 里的按下、松开鼠标，落笔、抬笔，松开按键。只看事件类型，不拦截。"""
-
     def __init__(self, lapsit):
         super().__init__()
         self.lapsit = lapsit
@@ -235,7 +220,7 @@ class LapsitExtension(Extension):
     def _tick(self):
         try:
             self.lapsit.tick()
-        except Exception as e:  # 插件出错不能影响 Krita
+        except Exception as e:
             self.lapsit.status["error"] = f"内部错误：{e}"
 
     def createActions(self, window):
@@ -243,8 +228,6 @@ class LapsitExtension(Extension):
 
 
 class LapsitDocker(DockWidget):
-    """“设置 → 面板 → Lapsit 延时录制”：连接和录制状态，未连接时可手动启动录制服务。"""
-
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Lapsit 延时录制")

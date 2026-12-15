@@ -1,4 +1,4 @@
-// 导出面板：从右侧滑出。选项改了就重新预估（用多少帧、尺寸、片长），导出时显示进度，可以取消。
+// Export sheet
 
 import { api, errText, listen, type ArtworkDetail, type Aspect, type ExportOptions, type ExportRequest, type FfmpegInfo, type Format } from '../api';
 import { button, el, I, iconButton, segmented, toggle } from '../dom';
@@ -111,7 +111,6 @@ export class ExportSheet {
     try {
       localStorage.setItem(KEY, JSON.stringify(this.s));
     } catch {
-      /* 记不住上次的选项也不影响导出 */
     }
   }
 
@@ -230,7 +229,6 @@ export class ExportSheet {
     };
     renderFill();
 
-    // 时间范围：两个滑块选起止帧
     const n = d.frames.length;
     const startIn = el('input', { type: 'range', class: 'range', min: 0, max: Math.max(0, n - 1), value: this.rangeIdx[0], 'aria-label': '起点' });
     const endIn = el('input', { type: 'range', class: 'range', min: 0, max: Math.max(0, n - 1), value: this.rangeIdx[1], 'aria-label': '终点' });

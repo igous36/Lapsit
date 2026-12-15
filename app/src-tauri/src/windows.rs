@@ -1,8 +1,4 @@
-//! 窗口：主窗口是窄条（状态和作品列表，见 tauri.conf.json）；作品详情、设置、画布区域框选各开一个窗口，
-//! 像 QQ 点开聊天一样。已经开着就拿到前面来。
-//!
-//! 前端按窗口的 label 决定显示哪个界面（src/windows.ts）：
-//! `settings`、`art-<作品 id>`、`crop-<进程名的十六进制>`（label 只能用字母数字和 -/:_，进程名里有点号）。
+// Window management
 
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -45,8 +41,6 @@ fn spec(kind: &str, arg: &str) -> Result<Spec, String> {
     }
 }
 
-/// 打开（或拿到前面）一个窗口。`section`：已经开着的设置窗口要滚到的分区（新开的窗口自己从 localStorage 读，见 src/windows.ts）
-// async：Windows 上在同步命令里建窗口会卡死（WebView2 要在另一个线程建）
 #[tauri::command]
 pub async fn open_window(
     app: AppHandle,
@@ -55,7 +49,6 @@ pub async fn open_window(
     section: Option<String>,
 ) -> Result<(), String> {
     let s = spec(&kind, arg.as_deref().unwrap_or(""))?;
-    // 查有没有和新建要一起做：建一个 WebView2 窗口要近一秒，这期间再点一次会两边都看到“还没有”，各建一个
     let _guard = OPENING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(w) = app.get_webview_window(&s.label) {
         let _ = w.unminimize();
@@ -84,7 +77,6 @@ pub async fn open_window(
     Ok(())
 }
 
-/// 主窗口置顶（窄条窗口边画边看录制状态）。记在 app.json，下次启动照旧
 #[tauri::command]
 pub fn set_always_on_top(app: AppHandle, on: bool) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("main") {
@@ -95,7 +87,6 @@ pub fn set_always_on_top(app: AppHandle, on: bool) -> Result<(), String> {
     crate::prefs::save(&p)
 }
 
-/// 记下当前是深色还是浅色：新窗口和下次启动的主窗口用对应的底色，避免先闪一下浅灰
 #[tauri::command]
 pub fn set_dark_hint(app: AppHandle, dark: bool) -> Result<(), String> {
     let color = if dark {
@@ -114,7 +105,6 @@ pub fn set_dark_hint(app: AppHandle, dark: bool) -> Result<(), String> {
     crate::prefs::save(&p)
 }
 
-/// 启动时：按上次的设置置顶、换底色
 pub fn on_startup(app: &AppHandle) {
     let p = crate::prefs::load();
     if let Some(w) = app.get_webview_window("main") {

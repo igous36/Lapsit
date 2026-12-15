@@ -1,13 +1,4 @@
-//! 接入 Artikit（画师工具箱）。Lapsit 自己单独用，Artikit 没装也完全不受影响。
-//!
-//! - 启动时登记：公共目录 `apps/lapsit.json`（exe 路径、磁贴尺寸），Artikit 主页上就能放 Lapsit 的磁贴
-//! - 录制状态由录制服务写到 `status/lapsit.json`（见 lapsit-recorder 的 artikit.rs），应用关着也能更新
-//! - 小组件摘要 `shared/lapsit/feed.json`（作品、时长、缩略图）也由录制服务写；应用在改了作品库（重命名、合并、删除）后
-//!   和启动时再写一次（[`refresh_feed`]）
-//! - 磁贴上的按钮带参数启动 Lapsit：`--pause`、`--resume`、`--stop` 直接转给录制服务，不打开界面；
-//!   `--open-artwork <id>` 打开作品（已经开着就转给开着的那个）
-//!
-//! 公共目录和 Artikit 仓库 crates/artikit-link 一致，这里直接写 JSON，不依赖那个仓库。
+// Artikit integration: app registration
 
 use lapsit_core::protocol::Request;
 use serde::Serialize;
@@ -16,7 +7,6 @@ use tauri::AppHandle;
 
 const ID: &str = "lapsit";
 
-/// 不开界面、直接转给录制服务的参数
 pub fn quick_request(args: &[String]) -> Option<Request> {
     args.iter().find_map(|a| match a.as_str() {
         "--pause" => Some(Request::Pause),
@@ -36,7 +26,6 @@ pub struct Link {
     pub artwork: String,
 }
 
-/// 启动时带的跳转，前端准备好后来取
 #[derive(Default)]
 pub struct PendingLink(pub Mutex<Option<Link>>);
 
@@ -83,7 +72,6 @@ pub fn register(app: &AppHandle) {
     }
 }
 
-/// 在后台重写一次 Artikit 小组件摘要（没装 Artikit 时什么都不做）
 pub fn refresh_feed() {
     std::thread::spawn(|| {
         let Some(root) = lapsit_recorder::artikit::root() else {
@@ -102,7 +90,6 @@ pub fn refresh_feed() {
     });
 }
 
-/// 已经开着时又被启动（single-instance 转过来的参数）
 pub fn on_second_instance(app: &AppHandle, argv: Vec<String>) {
     if let Some(req) = quick_request(&argv) {
         std::thread::spawn(move || {
@@ -111,7 +98,6 @@ pub fn on_second_instance(app: &AppHandle, argv: Vec<String>) {
         return;
     }
     match parse_link(&argv) {
-        // 从 Artikit 小组件打开某张作品：直接开它的详情窗口
         Some(link) => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {

@@ -1,27 +1,18 @@
-//! “绘画软件”页每一行的软件图标：从用户电脑上装着的那个 exe 里读出来（Windows API），
-//! 不在安装包里放各家的商标图。这样换版本、装在别的盘、用户自己添加的软件都对得上。
-//!
-//! 找 exe 的顺序：正在运行的同名进程 → 上次找到的位置 → 注册表 App Paths → 卸载信息（DisplayIcon、InstallLocation
-//! 及其 bin 子目录，Krita 就装在 bin 里）→ 运行过的程序记录（MuiCache、兼容性助手，免安装的 SAI2 靠这个）。
-//! 读到后存一份 PNG 到数据目录 `app-icons/<进程名>.png`，软件没开、也找不到 exe 时就用这份；
-//! exe 的位置记在 `app-icons/<进程名>.path`，软件挪走前都能直接用。
+// Reads painting app icons from installed executables
 
 use crate::paths::data_dir;
 use std::path::{Path, PathBuf};
 
-/// 读出来的图标边长（px）。行里显示 34px，150% / 200% 缩放下也够清楚
 const ICON_PX: u32 = 64;
 
 fn cache_path(process: &str) -> Option<PathBuf> {
     let name = process.trim().to_ascii_lowercase();
-    // 进程名只用来当文件名：不许带路径
     if name.is_empty() || name.contains(['/', '\\', ':']) || name.starts_with('.') {
         return None;
     }
     Some(data_dir().join("app-icons").join(format!("{name}.png")))
 }
 
-/// 软件图标，PNG 的 data URL；读不到返回 None（界面上显示首字母）
 #[tauri::command]
 pub async fn app_icon(process: String) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -32,7 +23,6 @@ pub async fn app_icon(process: String) -> Option<String> {
     .flatten()
 }
 
-/// 每个进程名在本机能不能找到 exe（“绘画软件”页只列装了的内置软件）
 #[tauri::command]
 pub async fn apps_installed(processes: Vec<String>) -> Vec<bool> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -42,7 +32,6 @@ pub async fn apps_installed(processes: Vec<String>) -> Vec<bool> {
     .unwrap_or_default()
 }
 
-/// 找软件的 exe；找到就记下位置，下次软件没开、也查不到注册表时直接用
 fn locate(process: &str) -> Option<PathBuf> {
     let cache = cache_path(process)?;
     let remembered = cache.with_extension("path");
@@ -78,7 +67,6 @@ fn icon_png(process: &str) -> Option<Vec<u8>> {
     if let Ok(png) = std::fs::read(&cache) {
         return Some(png);
     }
-    // exe 里没有图标资源（SAI2 运行起来才给窗口挂图标）：软件开着时从它的窗口上取，存一份
     let png = win::window_icon_png(process)?;
     if let Some(dir) = cache.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -91,7 +79,6 @@ fn mtime(p: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
-/// RGBA → PNG
 #[allow(dead_code)]
 fn encode_png(rgba: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
     let mut out = Vec::new();
@@ -128,7 +115,6 @@ fn base64(bytes: &[u8]) -> String {
     s
 }
 
-/// 卸载信息里的 DisplayIcon 形如 `"C:\x\a.exe",0` 或 `C:\x\a.exe`：取出路径
 #[allow(dead_code)]
 fn icon_path_of(display_icon: &str) -> PathBuf {
     let s = display_icon.trim();
@@ -139,13 +125,11 @@ fn icon_path_of(display_icon: &str) -> PathBuf {
     PathBuf::from(s.trim().trim_matches('"'))
 }
 
-/// 一个安装目录里可能放 exe 的位置：根目录和 bin（Krita 是 `<安装目录>\bin\krita.exe`）
 #[allow(dead_code)]
 fn exe_candidates(dir: &Path, process: &str) -> [PathBuf; 2] {
     [dir.join(process), dir.join("bin").join(process)]
 }
 
-/// 运行过的程序记录里的值名取出 exe 路径：MuiCache 是 `D:\x\sai2.exe.FriendlyAppName`，兼容性助手直接是路径
 #[allow(dead_code)]
 fn exe_of_value_name(name: &str) -> Option<PathBuf> {
     let lower = name.to_ascii_lowercase();
@@ -155,7 +139,6 @@ fn exe_of_value_name(name: &str) -> Option<PathBuf> {
         return None;
     }
     let path = &name[..end];
-    // 只要本地盘上的绝对路径（排除 \\?\、网络路径等）
     let b = path.as_bytes();
     (b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
         .then(|| PathBuf::from(path))
@@ -205,7 +188,6 @@ mod win {
             .or_else(|| ran_before(process))
     }
 
-    /// 正在运行的同名进程的完整路径
     pub fn running(process: &str) -> Option<PathBuf> {
         unsafe {
             let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
@@ -284,7 +266,6 @@ mod win {
         }
     }
 
-    /// 注册表 App Paths（很多软件装好会登记在这里）
     fn app_paths(process: &str) -> Option<PathBuf> {
         let sub = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{process}");
         [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
@@ -294,7 +275,6 @@ mod win {
             .find(|p| p.is_file())
     }
 
-    /// 卸载信息（控制面板“程序和功能”那份）：DisplayIcon 指向同名 exe，或 InstallLocation 下有它
     fn uninstall(process: &str) -> Option<PathBuf> {
         const KEYS: [(HKEY, &str); 3] = [
             (
@@ -318,7 +298,6 @@ mod win {
                     if file_name_is(&p, process) && p.is_file() {
                         return Some(p);
                     }
-                    // DisplayIcon 指向 .ico 或卸载程序时：看它旁边
                     if let Some(found) = p
                         .parent()
                         .filter(|d| !d.as_os_str().is_empty())
@@ -343,7 +322,6 @@ mod win {
         None
     }
 
-    /// 用户运行过的程序（免安装软件没有卸载信息）：资源管理器的 MuiCache、程序兼容性助手的记录，值名里带完整路径
     fn ran_before(process: &str) -> Option<PathBuf> {
         const KEYS: [&str; 2] = [
             r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache",
@@ -420,7 +398,6 @@ mod win {
         out
     }
 
-    /// exe 里的第一个图标，按 px 大小取出，转成 PNG
     pub fn extract_png(exe: &Path, px: u32) -> Option<Vec<u8>> {
         unsafe {
             let path = HSTRING::from(exe.as_os_str());
@@ -436,7 +413,6 @@ mod win {
         }
     }
 
-    /// 正在运行的同名进程的进程号
     fn pids(process: &str) -> Vec<u32> {
         let mut out = Vec::new();
         unsafe {
@@ -464,7 +440,6 @@ mod win {
         out
     }
 
-    /// 软件开着时，从它的主窗口（可见、没有所有者的顶层窗口）上取图标：exe 里没有图标资源的软件只能这样拿
     pub fn window_icon_png(process: &str) -> Option<Vec<u8>> {
         let pids = pids(process);
         if pids.is_empty() {
@@ -493,7 +468,6 @@ mod win {
             for hwnd in search.found {
                 let icon = window_icon(hwnd);
                 if let Some(icon) = icon {
-                    // 窗口的图标归对方进程，不 DestroyIcon
                     if let Some(png) =
                         icon_rgba(icon).and_then(|(rgba, w, h)| encode_png(&rgba, w, h))
                     {
@@ -542,11 +516,9 @@ mod win {
             }
             let (w, h) = bitmap_size(info.hbmColor)?;
             let mut px = dib_bits(hdc, info.hbmColor, w, h)?;
-            // BGRA → RGBA
             for p in px.chunks_exact_mut(4) {
                 p.swap(0, 2);
             }
-            // 老式图标没有透明通道：用遮罩（黑 = 不透明）
             if px.chunks_exact(4).all(|p| p[3] == 0) {
                 let mask = dib_bits(hdc, info.hbmMask, w, h)?;
                 for (p, m) in px.chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
@@ -578,7 +550,6 @@ mod win {
         (b.bmWidth > 0 && b.bmHeight > 0).then_some((b.bmWidth as u32, b.bmHeight as u32))
     }
 
-    /// 32 位、自上而下的像素（BGRA）
     unsafe fn dib_bits(hdc: HDC, bm: HBITMAP, w: u32, h: u32) -> Option<Vec<u8>> {
         let mut bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -606,7 +577,6 @@ mod win {
     }
 }
 
-/// 非 Windows（开发时在 Linux 上跑）：没有可读的 exe 图标
 #[cfg(not(windows))]
 mod win {
     use std::path::{Path, PathBuf};

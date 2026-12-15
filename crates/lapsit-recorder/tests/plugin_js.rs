@@ -1,5 +1,4 @@
-//! 真的插件代码（ps-plugin/lapsit.js，在 Node 里跑，PS 的部分换成假的）连真的录制服务。
-//! 机器上没有 Node 22+（自带 WebSocket）时跳过。
+// Photoshop plugin code against the real recorder
 
 mod common;
 
@@ -38,7 +37,6 @@ fn real_plugin_code_against_real_service() {
     let mut cfg = Config::default();
     cfg.gate.min_interval_ms = 300;
 
-    // PS 已经开着文档，录制先用窗口捕获开始
     let world = Fake::default();
     {
         let mut w = world.0.lock().unwrap();
@@ -58,7 +56,6 @@ fn real_plugin_code_against_real_service() {
     let mut c = Client::connect(&name).unwrap();
     wait_for(&mut c, "开录", |s| s.state == RecState::Recording);
 
-    // 插件连上：换成插件，开始收画布
     let harness = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ps-plugin/test/harness.js");
     let mut node = Command::new("node").arg(&harness).arg(port.to_string()).stdout(Stdio::null()).spawn().unwrap();
     let s = wait_for_long(&mut c, |s| s.frames >= 4);
@@ -73,7 +70,6 @@ fn real_plugin_code_against_real_service() {
     assert!(frames.iter().all(|f| (f.width, f.height) == (120, 80)), "帧是画布本身的尺寸");
 }
 
-/// 插件要先连上、再按 300ms 的间隔发几帧，给长一点的时间。
 fn wait_for_long(c: &mut Client, f: impl Fn(&lapsit_core::protocol::Status) -> bool) -> lapsit_core::protocol::Status {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     loop {

@@ -1,4 +1,4 @@
-//! 托盘：图标和提示跟着录制状态变，菜单里能暂停、继续、停止，打开主窗口，退出。
+// Tray icon and menu
 
 use lapsit_core::activity::RecState;
 use lapsit_core::protocol::{Request, Status};
@@ -85,7 +85,6 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// 录制状态变了：换图标、提示和菜单
 pub fn update(app: &AppHandle, s: Option<&Status>) {
     let Some(t) = app.try_state::<Tray>() else {
         return;

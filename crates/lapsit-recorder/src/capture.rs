@@ -1,8 +1,4 @@
-//! 窗口捕获。
-//!
-//! Windows 上用 Windows Graphics Capture：只在窗口内容变化时回调，不录光标和黄框，
-//! 被别的窗口挡住也录的是绘画软件自己的画面。系统支持时让系统把更新间隔压到
-//! `capture_interval_ms`（Win11 24H2 起），不支持就自己限流。
+// Window capture
 
 use crate::platform::TargetWindow;
 use crate::sink::FrameSink;
@@ -12,25 +8,19 @@ use lapsit_core::protocol::DocRef;
 pub trait CaptureBackend: Send {
     fn start(&self, target: &TargetWindow, crop: Option<RelRect>, interval_ms: u64, sink: FrameSink)
         -> anyhow::Result<Box<dyn CaptureSession>>;
-    /// 告诉捕获层现在录的是哪个文档。PS 插件据此只取这张画，切到别的画布时不再发帧。
     fn set_document(&self, _document: Option<&DocRef>) {}
-    /// 这个软件里现在打开的文档（PS、Krita 插件连着时由插件上报）；不知道时返回 `None`。
     fn documents(&self, _process: &str) -> Option<OpenDocuments> {
         None
     }
 }
 
-/// 软件里打开的文档，插件上报的。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OpenDocuments {
-    /// 当前激活的文档 ID。
     pub active: Option<u64>,
-    /// 每个文档的名字和 ID。
     pub docs: Vec<DocRef>,
 }
 
 impl OpenDocuments {
-    /// 当前激活的文档。
     pub fn active_doc(&self) -> Option<&DocRef> {
         let id = self.active?;
         self.docs.iter().find(|d| d.id == Some(id))
@@ -39,15 +29,12 @@ impl OpenDocuments {
 
 pub trait CaptureSession: Send {
     fn stop(self: Box<Self>);
-    /// 捕获线程还在跑。系统休眠醒来、显卡驱动重置等情况下它可能自己停掉。
     fn is_alive(&self) -> bool {
         true
     }
-    /// 有更好的来源可用了（比如 PS 插件连上了），服务会换掉这个捕获，会话不断。
     fn superseded(&self) -> bool {
         false
     }
-    /// 记在会话里的来源名。
     fn kind(&self) -> &'static str {
         "window"
     }
@@ -76,7 +63,6 @@ mod win {
         sink: FrameSink,
         crop: Option<RelRect>,
         interval: Duration,
-        /// 系统不支持最小更新间隔，自己限流。
         self_throttle: bool,
     }
 
@@ -95,7 +81,6 @@ mod win {
         }
 
         fn on_frame_arrived(&mut self, frame: &mut WgcFrame, _c: InternalCaptureControl) -> Result<(), Self::Error> {
-            // 暂停中：不从显卡读回，几乎不花 CPU
             if !self.flags.sink.wanted() {
                 return Ok(());
             }
@@ -185,7 +170,6 @@ mod win {
     }
 }
 
-/// 非 Windows 系统：还不支持捕获。
 #[cfg(not(windows))]
 pub struct UnsupportedCapture;
 

@@ -1,17 +1,4 @@
-//! 录制服务主循环。
-//!
-//! 一个线程跑这个循环，等三样东西：捕获线程送来的新画面、客户端的请求、定时心跳。
-//! 编码和写盘交给写入线程，这里只做轻活：变化门比对、状态判断。
-//!
-//! 心跳里做：检查窗口还在不在、标题变没变（换了文档就换作品）、输入和前台情况（自动暂停）、
-//! 把变化门里待收的帧收下；没在录的时候，每隔一会儿找一次已绑定软件的窗口，找到就自动开录。
-//!
-//! 标题变成别的文档或认不出的样子时，要稳定一会儿才算数：PS 的标题偶尔会闪成应用名。
-//! 这期间送来的画面先压着，定下来之后再交给对应的会话。
-//!
-//! 录制范围：用户选了画布，就只录选中的那几张，切到范围外的画布马上暂停，切回来接着录；
-//! 没选（自动开录、只开着一张画时开录）就每张画各录进自己的作品。换了画布就换作品。
-//! PS 插件连着时按插件给的文档 ID 认画布。
+// Recorder main loop
 
 use crate::broadcast::Broadcaster;
 use crate::capture::{CaptureBackend, CaptureSession, OpenDocuments};
@@ -36,7 +23,6 @@ pub struct ServiceOptions {
     pub tick_ms: u64,
     pub auto_start_every_ms: u64,
     pub checkpoint_every_ms: u64,
-    /// 标题换成别的文档（或认不出）要保持这么久才换作品或停录。
     pub title_settle_ms: u64,
 }
 
@@ -46,7 +32,6 @@ impl Default for ServiceOptions {
     }
 }
 
-/// 给 IPC 层和测试用的句柄。
 #[derive(Clone)]
 pub struct ServiceHandle {
     pub requests: Sender<(Request, Sender<Response>)>,
@@ -54,7 +39,6 @@ pub struct ServiceHandle {
 }
 
 impl ServiceHandle {
-    /// 发请求并等回复。
     pub fn call(&self, req: Request) -> Response {
         let (tx, rx) = crossbeam_channel::bounded(1);
         if self.requests.send((req, tx)).is_err() {
@@ -68,26 +52,18 @@ struct Recording {
     binding: Binding,
     window: TargetWindow,
     artwork: ArtworkMeta,
-    /// 从窗口标题认出的键。作品合并过时，它和 `artwork.key` 不一样（见 `Store::merge_artworks`）。
     key: String,
-    /// 正在录的画布（PS 是标题里的完整文件名，插件连着时带文档 ID）。PS 插件只发这张画的画面。
     document: DocRef,
-    /// 窗口标题刚变成范围内的另一张画、还在等标题稳定（`title_pending`）时的画布。
-    /// 插件马上按这个取图，稳定前送来的画面先压着，免得切标签后头 3 秒画的东西丢掉。
     pending_document: Option<DocRef>,
-    /// 录制范围：只录这几张画布，切到别的画布时暂停。空的表示不限（每张画各录进自己的作品）。
     scope: Vec<DocRef>,
     session_id: String,
-    /// 这次会话的开始时间。
     session_started_ms: u64,
-    /// 这次会话的画面来源（`window`、`ps-plugin`），换来源就另起一次会话。
     source: &'static str,
     capture: Option<Box<dyn CaptureSession>>,
     frames: u64,
 }
 
 impl Recording {
-    /// 插件该按哪个文档取图：标题刚变成别的文档、还没稳定时先按新的，稳定前的画面压着等换会话。
     fn plugin_document(&self) -> &DocRef {
         self.pending_document.as_ref().unwrap_or(&self.document)
     }
@@ -107,23 +83,15 @@ pub struct Service<P: Platform, C: CaptureBackend> {
     frames: FrameSource,
     requests: Receiver<(Request, Sender<Response>)>,
     rec: Option<Recording>,
-    /// 用户手动停掉的窗口和作品，不要马上又自动开录。
     suppress: Option<(u64, String)>,
     last_auto_ms: u64,
     last_checkpoint_ms: u64,
-    /// 上一次写进日志的状态，只在变化时记一行。
     logged_state: RecState,
-    /// 上一次因为捕获中断而重开捕获的时间，短时间内又断就不再重开。
     last_capture_restart_ms: u64,
-    /// 上一次自动开录失败的原因。同样的错误只记一次日志（比如 PS 刚启动、窗口还没准备好时会连续失败）。
     last_auto_error: Option<String>,
-    /// 标题变成了别的文档或认不出的样子，还没稳定：新标题和第一次看到的时间。
     title_pending: Option<(String, u64)>,
-    /// 标题没稳定时送来的最新画面，定下来以后再交给变化门。
     held: Option<(Frame, u64)>,
-    /// 上一次看到绑定的软件在运行的时间，太久没看到就退出（见 `exit_after_idle_secs`）。
     last_app_seen_ms: u64,
-    /// 上一次检查前台是不是同一软件里另一个装着范围内画布的窗口（浮动文档窗口）。
     last_retarget_ms: u64,
 }
 
@@ -170,7 +138,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         (svc, ServiceHandle { requests: req_tx, events })
     }
 
-    /// 跑到收到 shutdown 或所有句柄都没了为止。退出前正常结束会话。
     pub fn run(mut self) {
         let ticker = tick(Duration::from_millis(self.opts.tick_ms.max(10)));
         let notify = self.frames.notify.clone();
@@ -189,7 +156,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             }
         }
         self.stop_recording(now_ms(), false);
-        // 写入线程里排队的会话结束事件先发出去，再断开订阅
         drop(self.writer);
         self.events.close_all();
     }
@@ -211,11 +177,9 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         }
     }
 
-    /// 状态变了：暂停时让捕获线程别再读画面，记一行日志，通知订阅者。
     fn state_changed(&mut self) {
         let state = self.activity.state();
         self.frames.set_wanted(self.rec.is_some() && self.activity.is_capturing());
-        // PS 插件只取正在录的这个文档，切到别的画布时不发帧
         self.sync_plugin_document();
         if state != self.logged_state {
             crate::log!("状态：{}", describe(state));
@@ -224,16 +188,10 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         self.events.send(Event::State(self.status()));
     }
 
-    /// 现在该让插件录哪个文档：标题刚变成别的文档时先按新的（画面会压着等稳定），否则按当前文档。
     fn sync_plugin_document(&self) {
         self.capture.set_document(self.rec.as_ref().map(|r| r.plugin_document()));
     }
 
-    /// 窗口标题对应的画布。PS 取标题里 ` @ ` 前的完整文件名（和插件里的文档名一致），
-    /// 插件连着时再配上文档 ID；别的软件用从标题认出的名字。
-    ///
-    /// Krita 没保存的画，标题里只有“[未保存]”（跟着界面语言），插件那边对不上这个名字：
-    /// 插件连着、当前激活的也是没保存的画时，直接用插件报的那张（带 ID）。
     fn doc_of(&self, process: &str, title: &str, g: &ArtworkGuess) -> DocRef {
         let Some(app) = PluginApp::of(process) else {
             return DocRef::named(g.name.clone());
@@ -249,7 +207,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         DocRef { name, id }
     }
 
-    /// 当前画布换到了录制范围外（或者又回来了）。范围外暂停，别的画布的画面一帧都不收。
     fn set_other_document(&mut self, other: bool, now: u64) {
         if other && self.activity.is_capturing() {
             if let Some(k) = self.gate.flush(now) {
@@ -264,10 +221,8 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         }
     }
 
-    /// 回到了范围内的一张画：换了画就换作品，然后接着录。
     fn enter_scope(&mut self, g: ArtworkGuess, d: DocRef, now: u64) -> anyhow::Result<()> {
         let r = self.rec.as_mut().expect("在录");
-        // 另存为、改名后：范围里记的名字跟着改；先前只按名字选的，补上插件给的 ID
         if let Some(s) = r.scope.iter_mut().find(|s| s.same(&d)) {
             if s.id.is_none() {
                 s.id = d.id;
@@ -286,7 +241,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
     }
 
     fn save(&mut self, k: Kept) {
-        // 用抓帧那一刻算活跃时长，和帧上的时间对得上
         let active = self.activity.active_ms_at(k.t_ms);
         if self.writer.frame(k, active) {
             if let Some(r) = self.rec.as_mut() {
@@ -309,7 +263,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             return;
         }
         if self.title_pending.is_some() {
-            // 可能已经是新文档的画面了，先压着
             self.held = Some((frame, t));
             return;
         }
@@ -318,7 +271,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         }
     }
 
-    /// 标题定下来了：压着的画面交给（可能已经换了的）当前会话。
     fn release_held(&mut self) {
         if let Some((frame, t)) = self.held.take() {
             if self.rec.is_some() && self.activity.is_capturing() {
@@ -352,7 +304,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
 
     fn tick_recording(&mut self, now: u64) {
 
-        // 窗口还在吗，标题变没变
         let (handle, process, old_title, old_key) = {
             let r = self.rec.as_ref().expect("在录");
             (r.window.handle, r.window.process.clone(), r.window.title.clone(), r.key.clone())
@@ -366,7 +317,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         let doc = guess.as_ref().map(|g| self.doc_of(&process, &title, g));
         let outside = doc.as_ref().is_some_and(|d| !in_scope(&self.rec.as_ref().expect("在录").scope, d));
         if outside {
-            // 切到了录制范围外的画布：马上暂停，不等标题稳定，这张画的画面一帧都不收
             if !self.activity.other_document() {
                 crate::log!("当前画布（{}）不在录制范围内，暂停", doc.as_ref().map_or("", |d| d.name.as_str()));
             }
@@ -381,7 +331,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             self.sync_plugin_document();
         } else if title == old_title {
             if self.title_pending.take().is_some() {
-                // 闪了一下又回来了：接着录。插件已经跟到了另一张画的话，压着的就是那张画，丢掉
                 let followed = self.rec.as_mut().is_some_and(|r| r.pending_document.take().is_some());
                 if followed {
                     self.held = None;
@@ -389,7 +338,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
                     self.release_held();
                 }
             }
-            // 范围外的画布回到了范围内，标题却没变：同名的另一份文件切回来，或者另存为后插件报了新名字
             if self.activity.other_document() {
                 if let (Some(g), Some(d)) = (guess, doc) {
                     if let Err(e) = self.enter_scope(g, d, now) {
@@ -401,13 +349,10 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             }
             self.sync_plugin_document();
         } else {
-            // 插件马上跟到窗口里现在显示的这张（范围内的）画，不等标题稳定：切标签后这 3 秒画的东西先压着，
-            // 稳定后交给新会话。认不出（标题闪成应用名）时保持原来的文档。
             if let Some(d) = &doc {
                 self.rec.as_mut().expect("在录").pending_document = Some(d.clone());
             }
             self.sync_plugin_document();
-            // 还是同一个文档（缩放比例、图层名变了）就不用等
             let settled = guess.as_ref().is_some_and(|g| g.key == old_key) || {
                 let since = match &self.title_pending {
                     Some((t, since)) if *t == title => *since,
@@ -440,15 +385,12 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             }
         }
 
-        // 浮动文档窗口：用户点到了同一软件里另一个装着范围内画布的窗口，就改录那个窗口
         if let Err(e) = self.retarget(now) {
             crate::log!("改录另一个窗口失败，结束这次会话：{e}");
             self.stop_recording(now, false);
             return;
         }
 
-        // 捕获自己停了（系统休眠醒来、显卡驱动重置、PS 插件断开），或者有更好的来源了（插件连上）：
-        // 换一个捕获接着录（来源变了就另起一次会话）
         let (dead, superseded) = match self.rec.as_ref().and_then(|r| r.capture.as_ref()) {
             Some(c) => (!c.is_alive(), c.superseded()),
             None => (false, false),
@@ -462,13 +404,11 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             if let Err(e) = result {
                 crate::log!("捕获中断，结束这次会话，稍后自动重新开始：{e}");
                 self.stop_recording(now, false);
-                // 多等一会儿再自动开录，万一捕获一开就断，不会每 2 秒开一个空会话
                 self.last_auto_ms = now + 4 * self.opts.auto_start_every_ms;
                 return;
             }
         }
 
-        // 自动暂停
         let window = self.rec.as_ref().expect("在录").window.clone();
         let presence = self.platform.presence(&window, &self.cfg.blocked_apps);
         if let Some(state) = self.activity.update(now, presence) {
@@ -516,8 +456,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         }
     }
 
-    /// 某个绑定现在能录的窗口：认得出文档的那些。PS 多开文档窗口时前台窗口排最前（用户正在画的这张），
-    /// 其余按窗口大小；其他软件保持原来的“最大的窗口”，免得把前台的文件对话框当成画布。
     fn recordable_windows(&self, b: &Binding) -> Vec<(TargetWindow, ArtworkGuess)> {
         let mut list: Vec<(TargetWindow, ArtworkGuess)> = self
             .platform
@@ -536,8 +474,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         list
     }
 
-    /// 前台是同一软件里另一个窗口、里面是范围内的画布（浮动的文档窗口）：改录那个窗口。
-    /// 只在暂停时看（在录的窗口不在前台，或者里面是范围外的画），每隔一会儿看一次。
     fn retarget(&mut self, now: u64) -> anyhow::Result<()> {
         let paused_here = matches!(self.activity.state(), RecState::Paused(PauseReason::OtherDocument | PauseReason::Unfocused));
         if !paused_here || now.saturating_sub(self.last_retarget_ms) < self.opts.auto_start_every_ms {
@@ -557,15 +493,12 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         }
         crate::log!("改录窗口 0x{:x}（{}）", w.handle, d.name);
         {
-            // 标题先记成旧的：下一次心跳会按“标题变了”的流程换画、换作品
             let r = self.rec.as_mut().expect("在录");
             r.window = TargetWindow { title: r.window.title.clone(), ..w };
         }
         self.restart_capture(now)
     }
 
-    /// 给界面列可录的画布：每个已绑定软件现在开着的窗口，认得出文档的在前、前台窗口排最前。
-    /// PS、Krita 插件连着时改成每个打开的文档一条（选项卡模式下所有文档都在一个窗口里，只列窗口就选不了）。
     fn list_windows(&self, only_process: Option<&str>) -> Vec<WindowInfo> {
         let foreground = self.platform.foreground_window();
         let mut out: Vec<WindowInfo> = Vec::new();
@@ -578,7 +511,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
                 if let (Some(open), Some(main)) = (self.capture.documents(&b.process), windows.first()) {
                     if !open.docs.is_empty() {
                         for d in &open.docs {
-                            // 浮动的文档窗口标题就是这张画；找不到（选项卡模式、Krita 的主窗口）就用主窗口
                             let w = windows
                                 .iter()
                                 .find(|w| {
@@ -615,7 +547,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         out
     }
 
-    /// 录制中改录制范围（同一个软件里选了别的画布）：不打断会话，当前画布不在新范围里就暂停。
     fn set_scope(&mut self, documents: Vec<DocRef>, now: u64) -> anyhow::Result<()> {
         if documents.is_empty() {
             anyhow::bail!("请至少选择一张画布");
@@ -643,10 +574,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         Ok(())
     }
 
-    /// 开始录。`window` 给了句柄就录那个窗口；`documents` 是录制范围（不给就只录开始时窗口里的那张）。
-    ///
-    /// 已经在录：同一个软件里改选画布时只改录制范围；只给了另一个窗口（或者选了别的软件）就结束这次会话再换过去，
-    /// 换不过去时恢复原来的录制。
     fn start(&mut self, binding: Option<String>, window: Option<u64>, documents: Option<Vec<DocRef>>, now: u64) -> anyhow::Result<()> {
         if let Some(r) = &self.rec {
             let same_app = match window {
@@ -656,7 +583,7 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             let current = r.window.handle;
             return match (documents, window) {
                 (Some(docs), _) if same_app => self.set_scope(docs, now),
-                (None, Some(h)) if h == current => Ok(()), // 已经在录这个窗口
+                (None, Some(h)) if h == current => Ok(()),
                 (None, None) => anyhow::bail!("已在录制中"),
                 (docs, _) => self.switch_window(binding, window, docs, now),
             };
@@ -665,14 +592,12 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         self.start_with(&b, w, g, documents, now)
     }
 
-    /// 要录哪个窗口：给了句柄就找那个，否则第一个找得到的已绑定软件（多开窗口时优先前台那个）。
     fn find_target(&self, binding: Option<String>, window: Option<u64>) -> anyhow::Result<(Binding, TargetWindow, ArtworkGuess)> {
         let candidates: Vec<Binding> = match &binding {
             Some(name) => vec![self.cfg.binding(name).cloned().ok_or_else(|| anyhow::anyhow!("未找到名为 {name} 的绑定"))?],
             None => self.cfg.bindings.clone(),
         };
         match window {
-            // 用户选了一个窗口：录它
             Some(handle) => {
                 let found = candidates
                     .iter()
@@ -697,7 +622,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         }
     }
 
-    /// 录制中换到另一个窗口：结束当前会话，从新窗口开始；手动暂停照旧。新窗口开不起来就恢复原来的录制。
     fn switch_window(&mut self, binding: Option<String>, window: Option<u64>, documents: Option<Vec<DocRef>>, now: u64) -> anyhow::Result<()> {
         let (b, w, g) = self.find_target(binding, window)?;
         let (old_binding, old_window, old_scope) = {
@@ -726,7 +650,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
     fn start_with(&mut self, b: &Binding, w: TargetWindow, g: ArtworkGuess, scope: Option<Vec<DocRef>>, now: u64) -> anyhow::Result<()> {
         let current = self.doc_of(&w.process, &w.title, &g);
         let scope = scope.unwrap_or_default();
-        // 窗口里现在的画不在所选范围内：先记到范围里第一张画名下，暂停着等用户切过去
         let (g, document, outside) = if in_scope(&scope, &current) {
             (g, current, false)
         } else {
@@ -736,12 +659,9 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             }
         };
         self.frames.clear();
-        // 先打开，捕获一开始送来的那帧才不会被丢掉
         self.frames.set_wanted(!outside);
-        // 插件可能马上就送帧，先告诉它该取哪张画
         self.capture.set_document(Some(&document));
         let capture = self.capture.start(&w, b.crop, self.cfg.capture_interval_ms, self.sink.clone())?;
-        // 捕获开起来了再建作品，开不起来不留空作品
         let artwork = match self.store.find_or_create_artwork(&w.process, &g.key, &g.name, now) {
             Ok(a) => a,
             Err(e) => {
@@ -792,8 +712,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         Ok(())
     }
 
-    /// 停掉当前捕获，重新开一个。来源变了（插件连上或断开）就另起一次会话：
-    /// 窗口截图带着界面、尺寸也不同，和画布帧分开放，导出时才好挑。
     fn restart_capture(&mut self, now: u64) -> anyhow::Result<()> {
         let r = self.rec.as_mut().expect("在录");
         if let Some(c) = r.capture.take() {
@@ -815,7 +733,6 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
         self.rotate_session(artwork, kind, now)
     }
 
-    /// 同一个窗口里换了文档：结束旧作品的会话，接着录新作品，捕获不停。
     fn switch_artwork(&mut self, g: ArtworkGuess, d: DocRef, now: u64) -> anyhow::Result<()> {
         let (process, source) = {
             let r = self.rec.as_ref().expect("在录");
@@ -828,12 +745,10 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
             r.key = g.key;
             r.document = d;
         }
-        // 换会话时会把新的文档名推给插件（state_changed），之后只收新画布
         self.rotate_session(artwork, source, now)?;
         Ok(())
     }
 
-    /// 结束当前会话，马上接着开下一次（换了作品或画面来源）。录制状态照旧，手动暂停也保留。
     fn rotate_session(&mut self, artwork: ArtworkMeta, source: &'static str, now: u64) -> anyhow::Result<()> {
         if let Some(k) = self.gate.flush(now) {
             self.save(k);
@@ -950,14 +865,10 @@ impl<P: Platform, C: CaptureBackend> Service<P, C> {
     }
 }
 
-/// 认当前文档。没保存过的文档只在同一个窗口里算同一张：PS 每次启动都从“未标题-1”重新编号，
-/// 不同的画会撞名。窗口句柄在软件重启后会变，录制服务自己重启时不变，还能接着录。
-/// 画布在不在录制范围里。范围是空的表示不限。
 fn in_scope(scope: &[DocRef], d: &DocRef) -> bool {
     scope.is_empty() || scope.iter().any(|s| s.same(d))
 }
 
-/// 插件上报的打开的文档里，哪一个是这个名字：激活的那个优先，否则名字只对得上一个时用它。
 fn match_open_document(open: &OpenDocuments, name: &str) -> Option<u64> {
     if let Some(a) = open.active_doc() {
         if same_document(&a.name, name) {
@@ -971,7 +882,6 @@ fn match_open_document(open: &OpenDocuments, name: &str) -> Option<u64> {
     }
 }
 
-/// 窗口标题里的文档名：PS 取 ` @ ` 前面的完整文件名，别的软件用认作品时认出的名字。
 fn title_document_name(process: &str, title: &str, g: &ArtworkGuess) -> String {
     if is_photoshop(process) {
         ps_document_name(title)

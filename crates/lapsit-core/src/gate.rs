@@ -1,8 +1,4 @@
-//! 变化门：画面有变化才收帧。
-//!
-//! 每帧缩成 128×128 灰度图，和上一张收下的帧比。变化太小（光标闪烁一类）直接丢；
-//! 有变化但离上一张不到最小间隔，先放在“待收”位上，间隔到了再收，
-//! 这样一笔画完停下来时，停下那一刻的画面不会丢。
+// Change gate: keep frames only when the canvas changes
 
 use crate::frame::{Frame, LumaThumb};
 use serde::{Deserialize, Serialize};
@@ -10,15 +6,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GateConfig {
-    /// 比较用灰度图的边长。
     pub thumb_size: u32,
-    /// 灰度差超过多少算这个格子变了（0–255）。
     pub pixel_threshold: u8,
-    /// 至少变了几个格子才算画面有变化。
     pub min_changed_pixels: u32,
-    /// 两张收下的帧之间至少隔多久，毫秒。
     pub min_interval_ms: u64,
-    /// 变化格子超过这个比例，当成缩放、平移、旋转造成的整幅跳动。
     pub view_jump_fraction: f32,
 }
 
@@ -34,15 +25,11 @@ impl Default for GateConfig {
     }
 }
 
-/// 收下的一帧。
 #[derive(Debug)]
 pub struct Kept {
     pub frame: Frame,
-    /// 画面被捕获的时间。
     pub t_ms: u64,
-    /// 和上一张收下的帧相比，变化格子的比例（0–1）。
     pub diff: f32,
-    /// 看起来是视图跳动（缩放、平移、旋转），不是画了东西。
     pub view_jump: bool,
 }
 
@@ -60,7 +47,6 @@ pub struct ChangeGate {
     pending: Option<Pending>,
 }
 
-/// 两张灰度图之间变了多少个格子。尺寸不同（窗口改了大小）算全变。
 pub fn changed_pixels(a: &LumaThumb, b: &LumaThumb, threshold: u8) -> u32 {
     if a.width != b.width || a.height != b.height {
         return a.pixels.len() as u32;
@@ -81,19 +67,16 @@ impl ChangeGate {
         &self.cfg
     }
 
-    /// 换了作品时调用：下一帧一定会被收下。
     pub fn reset(&mut self) {
         self.last_thumb = None;
         self.last_kept_ms = None;
         self.pending = None;
     }
 
-    /// 是否有一帧等着间隔到了再收。
     pub fn has_pending(&self) -> bool {
         self.pending.is_some()
     }
 
-    /// 送进一帧。返回值是此刻应该存下的帧（可能没有）。
     pub fn offer(&mut self, frame: Frame, now_ms: u64) -> Option<Kept> {
         let size = self.cfg.thumb_size;
         let thumb = frame.luma_thumb(size, size);
@@ -102,7 +85,6 @@ impl ChangeGate {
             Some(last) => changed_pixels(last, &thumb, self.cfg.pixel_threshold),
         };
         if changed < self.cfg.min_changed_pixels {
-            // 和上一张收下的一样（比如撤销回去了），之前待收的那张也不用收了
             self.pending = None;
             return None;
         }
@@ -120,7 +102,6 @@ impl ChangeGate {
         }
     }
 
-    /// 定时调用：待收的那张到了间隔就收下。
     pub fn tick(&mut self, now_ms: u64) -> Option<Kept> {
         let due = match (self.last_kept_ms, &self.pending) {
             (_, None) => false,
@@ -135,7 +116,6 @@ impl ChangeGate {
         }
     }
 
-    /// 暂停或停止前调用：不管间隔，把待收的那张收下。
     pub fn flush(&mut self, now_ms: u64) -> Option<Kept> {
         let p = self.pending.take()?;
         Some(self.accept(p, now_ms))
@@ -198,7 +178,6 @@ mod tests {
     fn last_stroke_before_pause_is_not_lost() {
         let mut g = ChangeGate::new(GateConfig::default());
         g.offer(white(), 0).unwrap();
-        // 间隔内画了两笔，然后停下：不会立刻收，但待收位上是最新的那张
         assert!(g.offer(stroke(white(), 100, 20), 500).is_none());
         let latest = stroke(stroke(white(), 100, 20), 300, 40);
         assert!(g.offer(latest, 900).is_none());
