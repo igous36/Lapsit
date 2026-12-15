@@ -256,13 +256,10 @@ impl FeedWriter {
         let thumbs = self.thumbs_dir();
         let cover_name = format!("c-{}.jpg", frame_key(id, last));
         let cover_path = thumbs.join(&cover_name);
-        let cover = if cover_path.is_file() || write_cover(&last.path, &cover_path).is_ok() {
-            Some(cover_name)
-        } else if last.thumb_path.is_file() && copy_if_newer(&last.thumb_path, &cover_path).is_ok() {
-            Some(cover_name)
-        } else {
-            None
-        };
+        let cover = (cover_path.is_file()
+            || write_cover(&last.path, &cover_path).is_ok()
+            || (last.thumb_path.is_file() && copy_if_newer(&last.thumb_path, &cover_path).is_ok()))
+        .then_some(cover_name);
         let mut process = Vec::new();
         for f in spread(&frames, PROCESS_FRAMES) {
             let name = format!("p-{}.jpg", frame_key(id, &f));
