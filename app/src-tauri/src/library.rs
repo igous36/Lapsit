@@ -180,10 +180,12 @@ fn writable_store() -> Result<Store, String> {
 #[tauri::command]
 pub fn artwork_rename(id: String, name: String) -> Result<String, String> {
     let store = writable_store()?;
-    store
+    let name = store
         .rename_artwork(&id, &name)
         .map(|m| m.name)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::artikit::refresh_feed();
+    Ok(name)
 }
 
 #[tauri::command]
@@ -193,6 +195,7 @@ pub async fn artwork_delete(app: AppHandle, id: String) -> Result<(), String> {
         writable_store()?
             .delete_artwork(&id)
             .map_err(|e| e.to_string())
+            .inspect(|_| crate::artikit::refresh_feed())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -205,6 +208,7 @@ pub async fn artwork_merge(app: AppHandle, src: String, dst: String) -> Result<u
         writable_store()?
             .merge_artworks(&src, &dst)
             .map_err(|e| e.to_string())
+            .inspect(|_| crate::artikit::refresh_feed())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -216,6 +220,7 @@ pub async fn session_delete(artwork_id: String, session_id: String) -> Result<()
         writable_store()?
             .delete_session(&artwork_id, &session_id)
             .map_err(|e| e.to_string())
+            .inspect(|_| crate::artikit::refresh_feed())
     })
     .await
     .map_err(|e| e.to_string())?
