@@ -1,7 +1,4 @@
-//! Lapsit 桌面应用：录制服务的遥控器、作品库和导出。
-//!
-//! 录制本身在独立的后台进程 `lapsit-recorder` 里（随应用安装），应用关掉不影响录制，也不用一直开着。
-//! 应用负责：显示录制状态并控制它、浏览和整理作品、导出视频、改设置、按需下载 ffmpeg、装 PS 插件。
+// Lapsit desktop app backend
 
 mod app_icons;
 mod artikit;
@@ -20,7 +17,6 @@ mod windows;
 
 use tauri::{Manager, WindowEvent};
 
-/// 带 `--pause` 之类参数启动时：直接转给录制服务，不打开界面。处理了返回 true
 pub fn quick_action(args: impl Iterator<Item = String>) -> bool {
     let args: Vec<String> = args.collect();
     match artikit::quick_request(&args) {
@@ -34,13 +30,11 @@ pub fn quick_action(args: impl Iterator<Item = String>) -> bool {
     }
 }
 
-/// 前端的错误打到终端里
 #[tauri::command]
 fn log_error(msg: String) {
     eprintln!("[lapsit 界面] {msg}");
 }
 
-/// 前端的一行日志（更新自测用）
 #[tauri::command]
 fn log_info(msg: String) {
     println!("[lapsit] {msg}");
@@ -55,7 +49,6 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        // 自动更新：地址和验签公钥写在 tauri.conf.json，前端改不了（见 update.rs、src/updater.ts）
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(recorder::RecorderState::default())
         .manage(assets::Allowed::default())

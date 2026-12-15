@@ -1,4 +1,4 @@
-// 对话框（确认、输入、从列表里选）和底部提示条。
+// Dialogs and toasts
 
 import { button, el, I, svgIcon } from './dom';
 
@@ -95,7 +95,6 @@ export function pickDialog<T>(opts: {
   });
 }
 
-/** 多选列表对话框：返回选中的值（按列表顺序），取消返回 null。至少选一项才能确定 */
 export function pickManyDialog<T>(opts: {
   title: string;
   message: string;
@@ -138,13 +137,11 @@ export function pickManyDialog<T>(opts: {
   });
 }
 
-/** 自由内容的对话框（画布区域框选用） */
 export function customDialog(title: string, body: (Node | string)[], actions: HTMLElement[], wide = true): { close: () => void; root: HTMLElement } {
   return modal(title, body, actions, wide);
 }
 
 let toastTimer = 0;
-/** 底部提示条：几秒后自己消失。可以带一个操作按钮 */
 export function toast(message: string, action?: { label: string; run: () => void }, ms = 4000): void {
   document.querySelector('.toast')?.remove();
   const t = el('div', { class: 'toast', role: 'status' }, [el('span', {}, [message])]);

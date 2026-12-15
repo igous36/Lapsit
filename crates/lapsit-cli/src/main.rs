@@ -1,4 +1,4 @@
-//! `lapsit` 命令行：在界面做出来之前，用它控制录制服务、查看作品、导出视频。
+// Lapsit command line
 
 use anyhow::{bail, Context};
 use clap::{Parser, Subcommand};
@@ -14,8 +14,7 @@ use std::path::PathBuf;
 #[derive(Parser)]
 #[command(name = "lapsit", version, about = "Lapsit 延时录制")]
 struct Cli {
-    /// 数据目录（默认 %LOCALAPPDATA%\Artikit\Lapsit）
-    #[arg(long, global = true)]
+    #[arg(long, global = true, help = "数据目录（默认 %LOCALAPPDATA%\\Artikit\\Lapsit）")]
     data_dir: Option<PathBuf>,
     #[command(subcommand)]
     cmd: Cmd,
@@ -23,78 +22,63 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// 录制服务现在的状态
+    #[command(about = "录制服务现在的状态")]
     Status,
-    /// 开始录（不给绑定名就录第一个找得到的已绑定软件）
+    #[command(about = "开始录（不给绑定名就录第一个找得到的已绑定软件）")]
     Start {
         binding: Option<String>,
-        /// 录哪个窗口（`lapsit windows` 里看句柄）；同一个软件开着多个文档窗口时用
-        #[arg(long)]
+        #[arg(long, help = "录哪个窗口（`lapsit windows` 里看句柄）；同一个软件开着多个文档窗口时用")]
         window: Option<u64>,
-        /// 录制范围：只录这几张画布（文档名，可以给多次）；不给就只录开始时窗口里的那张
-        #[arg(long = "doc")]
+        #[arg(long = "doc", help = "录制范围：只录这几张画布（文档名，可以给多次）；不给就只录开始时窗口里的那张")]
         docs: Vec<String>,
     },
-    /// 列出已绑定软件现在开着的窗口
+    #[command(about = "列出已绑定软件现在开着的窗口")]
     Windows,
-    /// 停止录制
+    #[command(about = "停止录制")]
     Stop,
-    /// 暂停
+    #[command(about = "暂停")]
     Pause,
-    /// 继续
+    #[command(about = "继续")]
     Resume,
-    /// 删掉当前会话最近几分钟的帧
+    #[command(about = "删掉当前会话最近几分钟的帧")]
     DropRecent { minutes: u32 },
-    /// 持续打印录制服务的事件
+    #[command(about = "持续打印录制服务的事件")]
     Watch,
-    /// 退出录制服务
+    #[command(about = "退出录制服务")]
     Shutdown,
-    /// 列出作品
+    #[command(about = "列出作品")]
     Artworks,
-    /// 把一张作品导出成视频
+    #[command(about = "把一张作品导出成视频")]
     Export {
-        /// 作品 id（`lapsit artworks` 里看），或者作品名
+        #[arg(help = "作品 id（`lapsit artworks` 里看），或者作品名")]
         artwork: String,
-        /// 输出文件，.mp4 或 .gif
-        #[arg(short, long)]
+        #[arg(short, long, help = "输出文件，.mp4 或 .gif")]
         out: PathBuf,
-        /// 目标总时长，秒（含首尾停留）
-        #[arg(long, default_value_t = 30.0)]
+        #[arg(long, default_value_t = 30.0, help = "目标总时长，秒（含首尾停留）")]
         target: f64,
-        /// 画幅：original、16:9、9:16、1:1、4:5
-        #[arg(long, default_value = "original")]
+        #[arg(long, default_value = "original", help = "画幅：original、16:9、9:16、1:1、4:5")]
         aspect: String,
-        /// 输出长边像素
-        #[arg(long)]
+        #[arg(long, help = "输出长边像素")]
         long_edge: Option<u32>,
         #[arg(long, default_value_t = 30)]
         fps: u32,
-        /// 开头先放几秒成图
-        #[arg(long, default_value_t = 0.0)]
+        #[arg(long, default_value_t = 0.0, help = "开头先放几秒成图")]
         hold_start: f64,
-        /// 结尾成图停留几秒
-        #[arg(long, default_value_t = 3.0)]
+        #[arg(long, default_value_t = 3.0, help = "结尾成图停留几秒")]
         hold_end: f64,
-        /// 空白处填纯色（"#RRGGBB"），不给就模糊垫底
-        #[arg(long)]
+        #[arg(long, help = "空白处填纯色（\"#RRGGBB\"），不给就模糊垫底")]
         fill: Option<String>,
-        /// 跳过缩放、平移造成的跳动帧
-        #[arg(long)]
+        #[arg(long, help = "跳过缩放、平移造成的跳动帧")]
         skip_view_jumps: bool,
-        /// 有 PS 插件读的画布帧时也带上窗口截图帧（默认只用画布帧）
-        #[arg(long)]
+        #[arg(long, help = "有 PS 插件读的画布帧时也带上窗口截图帧（默认只用画布帧）")]
         all_sources: bool,
-        /// 开头保留更多帧（1 是均匀）
-        #[arg(long, default_value_t = 1.0)]
+        #[arg(long, default_value_t = 1.0, help = "开头保留更多帧（1 是均匀）")]
         early_density: f64,
-        /// 先出 480p 预览
-        #[arg(long)]
+        #[arg(long, help = "先出 480p 预览")]
         preview: bool,
-        /// 只用 x264（不试显卡编码）
-        #[arg(long)]
+        #[arg(long, help = "只用 x264（不试显卡编码）")]
         software: bool,
-        /// ffmpeg 路径
-        #[arg(long)]
+        #[arg(long, help = "ffmpeg 路径")]
         ffmpeg: Option<PathBuf>,
     },
 }
@@ -275,6 +259,5 @@ fn run(cli: Cli) -> anyhow::Result<()> {
 
 fn open_store(data_dir: &std::path::Path) -> anyhow::Result<Store> {
     let cfg = Config::load_or_init(&data_dir.join("config.json"))?;
-    // 只读：录制服务可能正在写，修复由它负责
     Ok(Store::open_read_only(cfg.store_dir(data_dir))?)
 }

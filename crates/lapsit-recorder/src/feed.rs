@@ -1,13 +1,4 @@
-//! 给 Artikit 主页上的 Lapsit 小组件写摘要：公共目录 `shared/lapsit/feed.json`，缩略图在 `shared/lapsit/thumbs/`。
-//!
-//! 格式和校验在 Artikit 仓库 `src/widgets/lapsit-feed.ts`：
-//! - 最近录过的 24 张作品：名字、软件、活跃时长、帧数、封面（最新一帧，长边 480）、过程帧（均匀取 8 张，用帧仓库里的 256 缩略图）
-//! - 最近 400 天的绘画时长，按 UTC 小时记 `[小时序号, 软件序号, 秒]`，按本地日期分天由 Artikit 算（这里不用管时区）
-//! - 正在录的作品 id（`current`）
-//!
-//! 录制服务在启动、换作品、会话结束、录制中每分钟时写一次（见 artikit.rs）；应用在重命名、合并、删除作品后也写一次。
-//! 只读帧仓库（不拿锁）。缩略图文件名带帧号，内容不会变：已经有的不再写，没人引用的过一会儿清掉。
-//! 所有写入都是先写同目录的 `.` 开头的临时文件再改名，Artikit 不会读到写了一半的文件。
+// Writes the widget feed for Artikit
 
 use lapsit_core::activity::Interval;
 use lapsit_core::frame::{Frame, PixelFormat};
@@ -22,12 +13,9 @@ const PROCESS_FRAMES: usize = 8;
 const COVER_EDGE: u32 = 480;
 const HOUR: u64 = 3_600_000;
 const KEEP_DAYS: u64 = 400;
-/// Artikit 那边最多读这么多行
 const MAX_HOUR_ROWS: usize = 20_000;
-/// 没人引用的缩略图过这么久才删（应用和录制服务可能同时在写）
 const STALE: Duration = Duration::from_secs(600);
 
-/// 软件的显示名，和应用界面上的一样（app/src/format.ts 的 appName）
 pub fn app_display_name(process: &str) -> String {
     match process.to_ascii_lowercase().as_str() {
         "photoshop.exe" => "Photoshop".into(),
@@ -42,13 +30,10 @@ pub fn app_display_name(process: &str) -> String {
     }
 }
 
-/// 文件名里只留字母、数字、`-`
 fn safe(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c.to_ascii_lowercase() } else { '-' }).collect()
 }
 
-/// 一次会话的活跃区间；老版本没记区间的，当作从开始起连续画了 active_ms。
-/// 正在录的会话：session.json 里只有已经结束的区间，正在画的这一段只算进了 active_ms，补成截至 now 的一段
 fn intervals_of(s: &SessionMeta, now: u64) -> Vec<Interval> {
     let mut out = s.intervals.clone();
     let listed: u64 = out.iter().map(|i| i.end_ms.saturating_sub(i.start_ms)).sum();
@@ -67,7 +52,6 @@ fn intervals_of(s: &SessionMeta, now: u64) -> Vec<Interval> {
     out
 }
 
-/// 按小时切：(UTC 小时序号, 秒)
 pub fn split_hours(iv: &Interval) -> Vec<(u64, u64)> {
     let mut out = Vec::new();
     let mut t = iv.start_ms;
@@ -83,7 +67,6 @@ pub fn split_hours(iv: &Interval) -> Vec<(u64, u64)> {
     out
 }
 
-/// 某张作品最后一次在画的时刻（不读帧索引）
 fn last_ms(a: &ArtworkMeta, sessions: &[SessionMeta]) -> u64 {
     sessions
         .iter()
@@ -92,7 +75,6 @@ fn last_ms(a: &ArtworkMeta, sessions: &[SessionMeta]) -> u64 {
         .unwrap_or(a.created_ms)
 }
 
-/// 从全部帧里均匀取 n 张（第一张和最后一张一定在）
 pub fn spread<T: Clone>(list: &[T], n: usize) -> Vec<T> {
     if list.len() <= n {
         return list.to_vec();
@@ -104,7 +86,6 @@ fn frame_key(artwork: &str, f: &StoredFrame) -> String {
     format!("{}-{}-{}", safe(artwork), safe(&f.session_id), f.seq)
 }
 
-/// 一张作品的图：封面和过程帧的文件名、画布尺寸。按会话数和帧数缓存，没变就不再读帧索引
 #[derive(Clone, Default)]
 struct Pictures {
     sig: (usize, u64, u64),
@@ -117,15 +98,12 @@ struct Pictures {
 }
 
 pub struct FeedWriter {
-    /// shared/lapsit
     dir: PathBuf,
-    /// Lapsit 的数据目录（软件图标缓存 app-icons/ 在这里，应用写的）
     data_dir: PathBuf,
     cache: HashMap<String, Pictures>,
 }
 
 impl FeedWriter {
-    /// Artikit 公共目录不存在（没装 Artikit 也没装 Lapsit 应用）时返回 None
     pub fn new(artikit_root: &Path, data_dir: &Path) -> Option<Self> {
         artikit_root.is_dir().then(|| FeedWriter {
             dir: artikit_root.join("shared").join("lapsit"),
@@ -138,13 +116,11 @@ impl FeedWriter {
         self.dir.join("thumbs")
     }
 
-    /// 重写摘要。current 是正在录（或暂停中）的作品
     pub fn write(&mut self, store: &Store, current: Option<&str>, now: u64) -> anyhow::Result<()> {
         let thumbs = self.thumbs_dir();
         std::fs::create_dir_all(&thumbs)?;
         let mut referenced: HashSet<String> = HashSet::new();
 
-        // 所有作品的会话（只读 session.json，便宜）
         let mut all: Vec<(ArtworkMeta, Vec<SessionMeta>, u64)> = Vec::new();
         for a in store.artworks()? {
             match store.sessions(&a.id) {
@@ -157,7 +133,6 @@ impl FeedWriter {
         }
         all.sort_by_key(|(_, _, last)| std::cmp::Reverse(*last));
 
-        // 绘画时长：按 (小时, 软件) 累计
         let from = now.saturating_sub(KEEP_DAYS * 24 * HOUR);
         let mut by_app: HashMap<String, u64> = HashMap::new();
         let mut buckets: BTreeMap<(u64, String), u64> = BTreeMap::new();
@@ -175,8 +150,7 @@ impl FeedWriter {
                 }
             }
         }
-        // 软件按画得多到少排；只出现在作品里、没有时长的排在后面
-        let mut apps: Vec<(String, String)> = Vec::new(); // (小写进程名, 原进程名)
+        let mut apps: Vec<(String, String)> = Vec::new();
         let mut order: Vec<(&String, &u64)> = by_app.iter().collect();
         order.sort_by(|x, y| y.1.cmp(x.1).then(x.0.cmp(y.0)));
         for (p, _) in order {
@@ -208,7 +182,6 @@ impl FeedWriter {
             hours.drain(..hours.len() - MAX_HOUR_ROWS);
         }
 
-        // 软件图标：应用缓存的 app-icons/<进程名>.png，复制成 thumbs/app-<进程名>.png
         let mut app_rows = Vec::new();
         for (lower, orig) in &apps {
             let src = self.data_dir.join("app-icons").join(format!("{lower}.png"));
@@ -222,7 +195,6 @@ impl FeedWriter {
             app_rows.push(json!({ "name": app_display_name(orig), "icon": icon }));
         }
 
-        // 最近的作品：封面和过程帧
         let mut artworks = Vec::new();
         let live: HashSet<&str> = all.iter().take(MAX_ARTWORKS).map(|(a, _, _)| a.id.as_str()).collect();
         self.cache.retain(|id, _| live.contains(id.as_str()));
@@ -274,10 +246,8 @@ impl FeedWriter {
         Ok(())
     }
 
-    /// 读一张作品的帧索引，写封面和过程帧（已经有的不再写）
     fn pictures(&self, store: &Store, id: &str, sig: (usize, u64, u64)) -> anyhow::Result<Pictures> {
         let frames = store.frames(id)?;
-        // 有画布帧（插件读的）时只用画布帧，和应用里的封面一致
         let canvas = frames.iter().any(|f| f.source != "window");
         let frames: Vec<StoredFrame> = frames.into_iter().filter(|f| !canvas || f.source != "window").collect();
         let Some(last) = frames.last() else {
@@ -286,14 +256,10 @@ impl FeedWriter {
         let thumbs = self.thumbs_dir();
         let cover_name = format!("c-{}.jpg", frame_key(id, last));
         let cover_path = thumbs.join(&cover_name);
-        let cover = if cover_path.is_file() || write_cover(&last.path, &cover_path).is_ok() {
-            Some(cover_name)
-        } else if last.thumb_path.is_file() && copy_if_newer(&last.thumb_path, &cover_path).is_ok() {
-            // 原图读不了（还在写、坏了）：先用小缩略图
-            Some(cover_name)
-        } else {
-            None
-        };
+        let cover = (cover_path.is_file()
+            || write_cover(&last.path, &cover_path).is_ok()
+            || (last.thumb_path.is_file() && copy_if_newer(&last.thumb_path, &cover_path).is_ok()))
+        .then_some(cover_name);
         let mut process = Vec::new();
         for f in spread(&frames, PROCESS_FRAMES) {
             let name = format!("p-{}.jpg", frame_key(id, &f));
@@ -314,7 +280,6 @@ impl FeedWriter {
     }
 }
 
-/// 原图缩到长边 480 再存 JPEG（DCT 域先缩到接近的大小，大画布也很快）
 fn write_cover(src: &Path, dst: &Path) -> anyhow::Result<()> {
     let bytes = std::fs::read(src)?;
     let mut dec = jpeg_decoder::Decoder::new(&bytes[..]);
@@ -350,7 +315,6 @@ fn copy_if_newer(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// 删掉没人引用、而且放了一阵的缩略图
 fn sweep(dir: &Path, keep: &HashSet<String>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let now = SystemTime::now();
@@ -378,7 +342,6 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     })
 }
 
-/// 应用里改了作品库（重命名、合并、删除）后重写一次。正在录的作品沿用上一份摘要里的
 pub fn refresh(artikit_root: &Path, data_dir: &Path, store_dir: &Path) -> anyhow::Result<()> {
     let Some(mut w) = FeedWriter::new(artikit_root, data_dir) else { return Ok(()) };
     let store = Store::open_read_only(store_dir)?;
@@ -419,7 +382,6 @@ mod tests {
         let ivs = intervals_of(&s, now);
         assert_eq!(ivs.len(), 2);
         assert_eq!(ivs[1], Interval { start_ms: now - 30 * 60_000, end_ms: now });
-        // 结束了的会话以记下的区间为准；老版本没有区间时当作从开始连续画
         s.closed = true;
         assert_eq!(intervals_of(&s, now).len(), 1);
         s.intervals.clear();
@@ -489,7 +451,6 @@ mod tests {
         assert_eq!(feed["version"], 1);
         assert_eq!(feed["total"], 2);
         assert_eq!(feed["current"], a.id.as_str());
-        // 最近画的在前：cat.kra 后画
         assert_eq!(feed["artworks"][0]["name"], "cat.kra");
         let sky = &feed["artworks"][1];
         assert_eq!(sky["frames"], 12);
@@ -501,7 +462,6 @@ mod tests {
         let mut dec = jpeg_decoder::Decoder::new(&cover_bytes[..]);
         dec.read_info().unwrap();
         assert_eq!(dec.info().unwrap().width, 480, "封面长边 480");
-        // 软件按画得多到少：Krita 30 分钟在前；Photoshop 有缓存的图标
         assert_eq!(feed["apps"][0]["name"], "Krita");
         assert_eq!(feed["apps"][0]["icon"], serde_json::Value::Null);
         assert_eq!(feed["apps"][1]["name"], "Photoshop");
@@ -509,12 +469,10 @@ mod tests {
         assert_eq!(sky["app"], 1);
         let total: u64 = feed["hours"].as_array().unwrap().iter().map(|r| r[2].as_u64().unwrap()).sum();
         assert_eq!(total, 11 * 60 + 30 * 60);
-        // 文件名只用 Artikit 认的字符
         for f in std::fs::read_dir(artikit.join("shared/lapsit/thumbs")).unwrap() {
             let n = f.unwrap().file_name().to_string_lossy().into_owned();
             assert!(n.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)), "{n}");
         }
-        // 再写一次：没变的作品走缓存，结果一样
         w.write(&store, None, t0 + 5 * HOUR).unwrap();
         let again: serde_json::Value =
             serde_json::from_slice(&std::fs::read(artikit.join("shared/lapsit/feed.json")).unwrap()).unwrap();

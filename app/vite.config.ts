@@ -1,3 +1,5 @@
+// Vite config
+
 import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
 
@@ -18,7 +20,6 @@ export default defineConfig({
   },
   envPrefix: ['VITE_', 'TAURI_ENV_*'],
   build: {
-    // Windows 用 WebView2（Chromium）
     target: 'chrome105',
     minify: process.env.TAURI_ENV_DEBUG ? false : 'esbuild',
     sourcemap: !!process.env.TAURI_ENV_DEBUG,

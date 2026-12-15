@@ -1,5 +1,4 @@
-//! 端到端：造一组帧存进仓库，按计划用真的 ffmpeg 导出，检查片长。
-//! 机器上没有 ffmpeg 时跳过。
+// End-to-end export test
 
 use lapsit_core::ffmpeg::{self, Encoder};
 use lapsit_core::frame::{Frame, PixelFormat};
@@ -18,7 +17,6 @@ fn probe_duration(path: &Path) -> f64 {
     String::from_utf8_lossy(&out.stdout).trim().parse().expect("时长")
 }
 
-/// 视频流的像素格式、色彩范围和色彩矩阵。
 fn probe_color(path: &Path) -> String {
     let out = Command::new("ffprobe")
         .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt,color_range,color_space", "-of", "csv=p=0"])
@@ -39,7 +37,6 @@ fn record_then_export() {
     let art = store.find_or_create_artwork("Photoshop.exe", "test.psd", "test.psd", 0).unwrap();
     let mut w = store.begin_session(&art.id, "window", 0).unwrap();
 
-    // 模拟作画：每 500ms 来一帧，每 4 帧多画一笔；中间有很多重复帧，变化门会丢掉
     let mut gate = ChangeGate::new(GateConfig { min_interval_ms: 1000, ..Default::default() });
     let mut canvas = Frame::solid(640, 480, PixelFormat::Bgra8, [250, 248, 240, 255]);
     let mut kept = 0;
@@ -94,7 +91,6 @@ fn record_then_export() {
     assert_eq!(last, 1.0);
     let d = probe_duration(&out);
     assert!((d - 4.0).abs() < 0.2, "片长 {d}");
-    // 播放器和网站普遍按 BT.709、有限范围解读 H.264，标错了颜色会发灰或偏色
     assert_eq!(probe_color(&out), "yuv420p,tv,bt709");
     assert!(!out.with_extension("lapsit-concat.txt").exists());
 
@@ -118,7 +114,6 @@ fn bad_encoder_falls_back() {
         fill: Fill::Blur,
         total_secs: 1.0,
     };
-    // 这台机器没有 NVIDIA 显卡时 nvenc 会失败（编进了也一样），应该退回 x264
     let out = dir.path().join("o.mp4");
     let used = ffmpeg::export(&ff, &p, &out, &ffmpeg::VIDEO_PREFERENCE, |_| {}).unwrap();
     assert!(out.exists());
@@ -131,7 +126,6 @@ fn cancel_stops_and_cleans_up() {
     let dir = tempfile::tempdir().unwrap();
     let img = dir.path().join("a.jpg");
     std::fs::write(&img, Frame::solid(640, 480, PixelFormat::Rgba8, [9, 90, 9, 255]).encode_jpeg(90).unwrap()).unwrap();
-    // 很长的片子，取消前一定还没导完
     let p = lapsit_core::plan::RenderPlan {
         frames: vec![lapsit_core::plan::PlannedFrame { path: img, duration_secs: 600.0 }],
         out_width: 640,

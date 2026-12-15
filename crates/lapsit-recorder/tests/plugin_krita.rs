@@ -1,5 +1,4 @@
-//! 真的 Krita 插件代码（krita-plugin/lapsit 的 core.py 和 ws.py，在普通 Python 里跑，Krita 的部分换成假的）
-//! 连真的录制服务。机器上没有 Python 3 时跳过。
+// Krita plugin code against the real recorder
 
 mod common;
 
@@ -52,7 +51,6 @@ fn start(title: &str, tag: &str) -> Running {
         w.window = Some(TargetWindow { handle: 9, process: "krita.exe".into(), title: title.into() });
         w.presence = Presence { input_idle_ms: 0, target_foreground: true, blocked_foreground: false };
     }
-    // PS 和 Krita 各一个端口，同时开着
     let ps = PluginHub::new(PluginApp::Photoshop);
     let krita = PluginHub::new(PluginApp::Krita);
     let wire = Wire { min_interval_ms: 300, max_edge: 2560, pace: Some(KritaPace::Balanced) };
@@ -102,14 +100,12 @@ fn krita_plugin_replaces_window_capture() {
     let s = wait_long(&mut r.client, |s| s.source.as_deref() == Some("krita-plugin") && s.frames >= 4);
     assert!(r.world.0.lock().unwrap().sink.is_none(), "窗口捕获应该被插件取代");
     assert!(r.krita.connected() && !r.ps.connected(), "Krita 插件连的是 Krita 的端口");
-    // 插件报上来的文档，界面能列出来选
     let docs = r.krita.documents().expect("插件报了文档");
     assert_eq!(docs.docs.len(), 1);
     assert_eq!(docs.docs[0].name, "cat.kra");
     let _ = child.kill();
     let _ = child.wait();
 
-    // 插件断开：退回窗口捕获，接着录
     wait_long(&mut r.client, |s| s.source.as_deref() == Some("window"));
 
     assert_eq!(r.client.request(&Request::Shutdown).unwrap(), Response::Ok);
@@ -126,7 +122,6 @@ fn unsaved_krita_canvas_is_recorded() {
         eprintln!("没有 Python 3，跳过");
         return;
     };
-    // 没保存的画：窗口标题里只有“[未保存]”，插件里叫“未保存画布 1”，对不上名字也照收
     let mut r = start(" [未保存]  (1.2 MiB) * - Krita", "unsaved");
     let mut child = harness(py, r.port, "未保存画布 1");
     let s = wait_long(&mut r.client, |s| s.source.as_deref() == Some("krita-plugin") && s.frames >= 3);

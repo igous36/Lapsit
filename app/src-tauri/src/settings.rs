@@ -1,4 +1,4 @@
-//! 设置页：录制服务的 config.json、帧仓库搬家、开机启动录制服务、Photoshop 插件安装、打开文件夹。
+// Settings commands
 
 use crate::{assets, library, paths, recorder};
 use lapsit_recorder::config::Config;
@@ -70,7 +70,6 @@ fn validate(cfg: &Config) -> Result<(), String> {
     Ok(())
 }
 
-/// 保存设置。帧仓库位置不在这里改（要搬数据，见 store_move）。返回录制服务是否在运行（在运行就要重启才生效）
 #[tauri::command]
 pub fn config_set(config: Config) -> Result<bool, String> {
     validate(&config)?;
@@ -115,8 +114,6 @@ fn is_empty_dir(p: &Path) -> bool {
         .unwrap_or(true)
 }
 
-/// 帧仓库换位置。`move_existing`：把已有作品一起搬过去（同一个盘直接改名，跨盘先复制再删）。
-/// 搬的时候录制服务要停着，搬完再按原样启动。
 #[tauri::command]
 pub async fn store_move(
     app: AppHandle,
@@ -154,7 +151,6 @@ pub async fn store_move(
                 if let Some(parent) = new_dir.parent() {
                     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
                 }
-                // 同一个盘：直接改名，瞬间完成
                 if std::fs::rename(&old_dir, &new_dir).is_err() {
                     let total = library::dir_size(&old_dir);
                     let mut done = 0;
@@ -198,10 +194,6 @@ pub async fn store_move(
     .map_err(|e| e.to_string())?
 }
 
-// ───────────── 开机启动录制服务 ─────────────
-// 录 SAI、CSP 这些没有插件的软件时，没人去拉起录制服务，所以要开机启动并常驻。
-// 写在 HKCU\...\Run（当前用户，不用管理员），值名 LapsitRecorder。
-
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "LapsitRecorder";
 
@@ -221,7 +213,6 @@ pub fn autostart_get() -> bool {
     cfg!(windows) && reg(&["query", RUN_KEY, "/v", RUN_VALUE]).is_ok_and(|o| o.status.success())
 }
 
-/// 打开时录制服务改成常驻（`exit_after_idle_secs = 0`），关掉时恢复成软件都关掉 2 分钟后退出
 #[tauri::command]
 pub fn autostart_set(on: bool) -> Result<(), String> {
     if !cfg!(windows) {
@@ -249,8 +240,6 @@ pub fn autostart_set(on: bool) -> Result<(), String> {
     paths::write_atomic(&paths::config_path(), &bytes).map_err(|e| e.to_string())
 }
 
-// ───────────── Photoshop 插件 ─────────────
-
 fn plugin_source(app: &AppHandle) -> Option<PathBuf> {
     if let Ok(dir) = app.path().resource_dir() {
         let p = dir.join("ps-plugin");
@@ -258,7 +247,6 @@ fn plugin_source(app: &AppHandle) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    // 开发时用仓库里的
     let exe = std::env::current_exe().ok()?;
     exe.ancestors()
         .map(|a| a.join("ps-plugin"))
@@ -288,19 +276,14 @@ fn external_dir() -> Option<PathBuf> {
 #[serde(rename_all = "camelCase")]
 pub struct PluginStatus {
     available: bool,
-    /// none / current / outdated
     installed: &'static str,
     version: Option<String>,
     installed_version: Option<String>,
-    /// 本机装的、插件支持的 Photoshop（如“Adobe Photoshop 2025”），新的在前。启动时据此提示安装插件
     photoshop: Vec<String>,
 }
 
-/// 插件要求 Photoshop 24.2（2023）及以上
 const MIN_PS_YEAR: u32 = 2023;
 
-/// 从安装目录名里挑出插件支持的 Photoshop：“Adobe Photoshop 2025” 这种按年份判断，
-/// 测试版（“Adobe Photoshop (Beta)”）总是新的。去重，年份新的在前
 fn supported_photoshop(dirs: impl IntoIterator<Item = PathBuf>) -> Vec<String> {
     let mut found: Vec<(u32, String)> = Vec::new();
     for d in dirs {
@@ -335,7 +318,6 @@ fn supported_photoshop(dirs: impl IntoIterator<Item = PathBuf>) -> Vec<String> {
     found.into_iter().map(|(_, n)| n).collect()
 }
 
-/// 本机装的 Photoshop：注册表里各版本的 ApplicationPath，加上 Program Files\Adobe 下的安装目录（都要有 Photoshop.exe）
 fn photoshop_installs() -> Vec<String> {
     if !cfg!(windows) {
         return Vec::new();
@@ -396,8 +378,6 @@ pub fn ps_plugin_status(app: AppHandle) -> PluginStatus {
     st
 }
 
-/// 以管理员身份运行插件目录里的 install-sideload.ps1（会弹 UAC），装完重启 PS 生效。
-/// 失败时安装脚本把出错的步骤和原因写进 `<数据目录>/ps-plugin-install.log`，这里把它原样报给界面。
 #[tauri::command]
 pub async fn ps_plugin_install(app: AppHandle) -> Result<(), String> {
     let dir = plugin_source(&app).ok_or("安装包未包含 Photoshop 插件")?;
@@ -426,8 +406,6 @@ pub async fn ps_plugin_install(app: AppHandle) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
-/// PowerShell 单引号字符串：里面的单引号写两遍。
-/// `\\?\` 开头的长路径（canonicalize 的结果）PowerShell 的 Join-Path、Test-Path 认不了，换回普通写法
 fn ps_quote(p: &Path) -> String {
     let s = p.to_string_lossy();
     let s = match s.strip_prefix(r"\\?\UNC\") {
@@ -437,8 +415,6 @@ fn ps_quote(p: &Path) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
-/// 提权后运行的命令。脚本当文本读进来、作为脚本块运行，不受“禁止运行脚本”的执行策略（包括组策略设的）限制；
-/// 路径直接写进命令里，因为提权后的进程拿不到这边设的环境变量
 fn elevated_command(script: &Path, source: &Path, recorder: &Path, log: &Path) -> String {
     let log = ps_quote(log);
     format!(
@@ -451,8 +427,6 @@ fn elevated_command(script: &Path, source: &Path, recorder: &Path, log: &Path) -
     )
 }
 
-/// 不提权的外层命令：弹 UAC 运行 elevated_command，等它结束，带回退出码。
-/// 用户在 UAC 里点“否”时退出码是 1223；提权进程根本起不来（比如被安全软件拦下）时把原因写进日志、退出码 2
 fn launcher_command(encoded: &str, log: &Path) -> String {
     format!(
         "try {{ $p = Start-Process powershell -Verb RunAs -Wait -PassThru -WindowStyle Hidden \
@@ -463,7 +437,6 @@ fn launcher_command(encoded: &str, log: &Path) -> String {
     )
 }
 
-/// -EncodedCommand 的格式：UTF-16LE 再 base64
 fn encode_command(cmd: &str) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let bytes: Vec<u8> = cmd.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
@@ -484,7 +457,6 @@ fn encode_command(cmd: &str) -> String {
     out
 }
 
-/// 安装结果：日志里有“ERROR: …”就报它（脚本会写清是哪一步、什么原因）
 fn install_outcome(code: Option<i32>, log_text: Option<&str>, log: &Path) -> Result<(), String> {
     let err = log_text.and_then(|t| {
         t.lines()
@@ -503,9 +475,6 @@ fn install_outcome(code: Option<i32>, log_text: Option<&str>, log: &Path) -> Res
     }
 }
 
-// ───────────── 打开文件、文件夹 ─────────────
-
-/// 打开数据目录、日志、帧仓库
 #[tauri::command]
 pub fn open_location(app: AppHandle, what: String) -> Result<(), String> {
     let cfg = paths::load_config()?;
@@ -514,7 +483,6 @@ pub fn open_location(app: AppHandle, what: String) -> Result<(), String> {
         "store" => paths::store_dir(&cfg),
         "log" => paths::data_dir().join("recorder.log"),
         "ffmpeg" => paths::ffmpeg_dir(),
-        // 手动安装 PS 插件时用：安装目录里的 ps-plugin（有 install-sideload.ps1），和上次安装的日志
         "plugin" => plugin_source(&app).ok_or("安装包未包含 Photoshop 插件")?,
         "plugin-log" => paths::data_dir().join("ps-plugin-install.log"),
         "export" => {
@@ -532,7 +500,6 @@ pub fn open_location(app: AppHandle, what: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// 在资源管理器里选中
 #[tauri::command]
 pub fn reveal(app: AppHandle, path: String) -> Result<(), String> {
     app.opener()
@@ -540,7 +507,6 @@ pub fn reveal(app: AppHandle, path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// 用默认播放器打开导出的视频（只允许视频和 GIF）
 #[tauri::command]
 pub fn open_media(app: AppHandle, path: String) -> Result<(), String> {
     let ok = Path::new(&path)
@@ -593,8 +559,6 @@ mod tests {
         );
     }
 
-    /// 在 Windows 上真的跑一遍应用的安装命令（提权、脚本当文本运行、写日志、带回退出码）。
-    /// 会改本机的 UXP 插件目录和 PS.json，所以只在设了 LAPSIT_TEST_PLUGIN_INSTALL 时跑（CI 设了）
     #[cfg(windows)]
     #[test]
     fn install_command_end_to_end() {
@@ -637,7 +601,6 @@ mod tests {
         .unwrap();
         assert!(ps_json.contains("com.artikit.lapsit"), "{ps_json}");
 
-        // 插件文件不在：报出是哪一步
         let empty = tmp.path().join("empty");
         std::fs::create_dir(&empty).unwrap();
         let log = tmp.path().join("fail.log");
@@ -651,7 +614,6 @@ mod tests {
 
     #[test]
     fn picks_supported_photoshop_versions() {
-        // 正斜杠：两个平台都认作分隔符
         let dirs = [
             "C:/Program Files/Adobe/Adobe Photoshop 2022",
             "C:/Program Files/Adobe/Adobe Photoshop 2025",

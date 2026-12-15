@@ -1,6 +1,4 @@
-"""扮演 Krita 里的插件：真的 core.py + ws.py 连真的录制服务（crates/lapsit-recorder/tests/plugin_krita.rs 里起的）。
-用法：python harness.py <端口> [文档名]
-"""
+# Krita plugin test harness
 
 import os
 import sys
@@ -17,7 +15,6 @@ strokes = {"n": 0}
 
 
 def grab(max_edge):
-    # 透明底上画几道不透明的竖线
     w, h = fit_size(W, H, max_edge)
     px = bytearray(w * h * 4)
     for s in range(strokes["n"]):
@@ -34,7 +31,6 @@ lap = Lapsit(
         "now": lambda: int(time.monotonic() * 1000),
         "active_doc": lambda: dict(doc),
         "list_docs": lambda: {"active": doc["id"], "docs": [dict(doc)]},
-        # 和 Krita 里一样：主线程只取快照，缩放和发送在后台线程
         "snapshot": lambda: strokes["n"],
         "encode": lambda n, max_edge: grab(max_edge),
         "app_version": "test",
@@ -43,7 +39,6 @@ lap = Lapsit(
     }
 )
 
-# 连上并开始录以后，每 0.9 秒画一笔（停笔够久插件才读画布），共 20 笔
 deadline = time.monotonic() + 20
 next_stroke = 0.0
 while time.monotonic() < deadline:

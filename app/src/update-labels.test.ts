@@ -1,3 +1,5 @@
+// Tests for update labels
+
 import { describe, expect, it } from 'vitest';
 import { aboutUpdateLine, showsUpdateRow, updateRowLabel } from './update-labels';
 import type { UpdateState } from './updater';

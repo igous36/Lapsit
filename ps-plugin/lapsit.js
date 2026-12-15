@@ -1,12 +1,7 @@
-// Lapsit 插件的核心逻辑：连录制服务（连不上就把它拉起来）、决定什么时候取图、把画布发过去。
-// 不直接碰 Photoshop，PS 相关的部分从 env 传进来（见 index.js），这样能在 Node 里测。
+// Lapsit Photoshop plugin core logic
 
 const OPEN = 1;
 
-/**
- * 标题里的文档名：PS 窗口标题是 `sea.psd @ 33% (RGB/8) *`，`document.title` 只有 `sea.psd`。
- * 去掉缩放、图层信息和未保存的星号，只留认作品用的那部分。
- */
 function documentName(s) {
   if (!s) return "";
   let t = String(s).trim().replace(/^\*+|\*+$/g, "").trim();
@@ -15,18 +10,12 @@ function documentName(s) {
   return t.trim().toLowerCase();
 }
 
-/** 是不是正在录的那张画。没指定文档（老版本录制服务）时不限制。 */
 function sameDoc(expected, title) {
   const a = documentName(expected);
   const b = documentName(title);
   return !a || !b || a === b;
 }
 
-/**
- * 读画布时请求的尺寸：不超过 maxEdge 的最大一层 PS 缩略层级（每层长宽各减半，向上取整）。
- * 正好是一层时 PS 直接给缓存好的平滑缩略图；随便给个尺寸它会从相邻层再缩放，笔画边缘出锯齿。
- * 返回 null 表示原尺寸就不超过 maxEdge，不用缩。
- */
 function pyramidSize(width, height, maxEdge) {
   if (!(maxEdge > 0) || !(width > 0) || !(height > 0)) return null;
   let d = 1;
@@ -35,22 +24,6 @@ function pyramidSize(width, height, maxEdge) {
   return { width: Math.ceil(width / d), height: Math.ceil(height / d) };
 }
 
-/**
- * @param {object} env
- * @param {Function} env.WebSocket  WebSocket 构造函数
- * @param {string} env.url          录制服务地址
- * @param {() => number} env.now
- * @param {Function} env.setTimeout
- * @param {Function} env.setInterval
- * @param {() => ({id:number,title:string,width:number,height:number,historyId:any}|null)} env.activeDoc
- * @param {(doc:object, maxEdge:number) => Promise<{width:number,height:number,components:number,data:Uint8Array}>} env.grabPixels
- * @param {string} env.psVersion
- * @param {string} env.pluginVersion
- * @param {(status:object) => void} [env.onStatus]
- * @param {() => Promise<string>} [env.launchRecorder]  启动录制服务；成功返回 ""，否则返回原因
- * @param {(path:string) => any} [env.rememberRecorderPath]  记下录制服务 exe 的位置，下次用它启动
- * @param {() => ({active:number|null, docs:{id:number,title:string}[]})} [env.listDocs]  PS 里打开的文档，报给录制服务供用户选录哪几张
- */
 function createLapsit(env) {
   let ws = null;
   let capturing = false;
@@ -62,14 +35,10 @@ function createLapsit(env) {
   let dirty = false;
   let retriesLeft = 2;
   let lastKey = null;
-  // 连不上时自动拉起录制服务：拉起后在连上之前不再拉；启动失败或用户拒绝后不再自动拉，等面板上手动点
   let launchPending = false;
   let launchBlocked = false;
-  // 录制服务正在录的文档（`state` 消息里的 doc_title / doc_id）：只取这张画，切到别的画布时不发帧。
-  // 有 ID 时按 ID 认（同名文件、另存为都不会认错），老版本录制服务只给名字
   let expectedDoc = null;
   let expectedId = null;
-  // 上一次报给录制服务的文档列表，变了才再报
   let docsKey = null;
   const status = { connected: false, capturing: false, sent: 0, lastMs: 0, error: "", launching: false, otherDoc: false };
 
@@ -110,7 +79,7 @@ function createLapsit(env) {
   }
 
   function connect() {
-    if (ws) return; // 正在连或已经连上（重试和启动后的连接可能撞在一起）
+    if (ws) return;
     let sock;
     try {
       sock = new env.WebSocket(env.url);
@@ -155,7 +124,6 @@ function createLapsit(env) {
         expectedDoc = m.doc_title || null;
         expectedId = typeof m.doc_id === "number" ? m.doc_id : null;
         if (!capturing) status.otherDoc = false;
-        // 刚开始录、刚恢复，或者服务换了要录的文档（用户选了另一个窗口）：先取一张，不用等下一笔
         if (capturing && (!was || matchesActiveDoc())) {
           lastKey = null;
           markDirty();
@@ -169,7 +137,6 @@ function createLapsit(env) {
       capturing = false;
       report();
       retry();
-      // 没连上过：录制服务多半没在运行（PS 刚启动，或者它崩了）
       if (!opened) connectFailed();
     };
     sock.onerror = () => {};
@@ -184,7 +151,6 @@ function createLapsit(env) {
     return doc ? `${doc.id}:${doc.historyId}` : null;
   }
 
-  /** 是不是录制服务要的那张画。 */
   function isExpected(doc) {
     if (expectedId !== null && doc.id !== undefined && doc.id !== null) return doc.id === expectedId;
     return sameDoc(expectedDoc, doc.title);
@@ -199,7 +165,6 @@ function createLapsit(env) {
     }
   }
 
-  // 打开的文档有变化（开、关、切换、另存为改名）就报给录制服务，界面上据此让用户选录哪几张
   function reportDocs() {
     if (!env.listDocs || !ws || ws.readyState !== OPEN) return;
     let list;
@@ -222,7 +187,6 @@ function createLapsit(env) {
     schedule();
   }
 
-  // 至少隔 min_interval_ms 取一次；每次至少等 300ms，让一笔画完、连续的操作合成一次
   function schedule() {
     if (timer) return;
     const wait = Math.max(300, lastGrab + config.min_interval_ms - env.now());
@@ -243,8 +207,6 @@ function createLapsit(env) {
     const doc = env.activeDoc();
     if (!doc || !ws || ws.readyState !== OPEN) return;
     lastKey = keyOf(doc);
-    // 多开文档窗口时 `activeDocument` 会跟着用户切画布：不是正在录的那张就不发，
-    // 否则别的画布的帧会混进同一张作品里
     if (!isExpected(doc)) {
       status.otherDoc = true;
       report();
@@ -264,7 +226,6 @@ function createLapsit(env) {
       status.lastMs = env.now() - t0;
       status.error = "";
     } catch (e) {
-      // 比如 PS 正弹着对话框：过一会儿再试，最多两次，之后等下一笔
       status.error = `读取画布失败：${(e && e.message) || e}`;
       if (retriesLeft > 0) {
         retriesLeft -= 1;
@@ -277,7 +238,6 @@ function createLapsit(env) {
     }
   }
 
-  // 兜底：有的操作不发历史通知，每秒看一眼当前文档和历史记录变没变
   function poll() {
     reportDocs();
     if (!capturing) return;
@@ -300,11 +260,9 @@ function createLapsit(env) {
       env.setInterval(poll, 1000);
       report();
     },
-    /** PS 的历史记录变了（画了一笔、撤销等）。 */
     onEdit() {
       markDirty();
     },
-    /** 面板上手动点“启动录制服务”。 */
     launchRecorder() {
       if (!env.launchRecorder || launchPending || (ws && ws.readyState === OPEN)) return;
       launchBlocked = false;

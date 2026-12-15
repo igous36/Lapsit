@@ -1,4 +1,5 @@
-// 自动更新在顶栏和设置里的文字（和 Peekit 的 view/update-labels.ts 一样）。纯函数，单测不用加载 DOM。
+// Auto-update labels
+
 import { percentOf, type UpdateState } from './updater';
 
 export const UPDATE_TEXT = {
@@ -17,11 +18,9 @@ const downloading = (s: { got: number; total: number | null }): string => {
   return p === null ? UPDATE_TEXT.downloadingPlain : UPDATE_TEXT.downloading(p);
 };
 
-/** 顶栏要不要显示更新按钮（“设置”标签上的蓝点同步）：有新版本、正在下载 / 安装、安装失败可以重试 */
 export const showsUpdateRow = (s: UpdateState): boolean =>
   s.kind === 'available' || s.kind === 'downloading' || s.kind === 'installing' || (s.kind === 'failed' && s.stage === 'install');
 
-/** 顶栏更新按钮的文字 */
 export function updateRowLabel(s: UpdateState): string {
   switch (s.kind) {
     case 'available':
@@ -37,7 +36,6 @@ export function updateRowLabel(s: UpdateState): string {
   }
 }
 
-/** 设置里“版本”那一行：状态文字 + 文字按钮（没有按钮时 action 为 null） */
 export function aboutUpdateLine(s: UpdateState): { status: string; action: 'check' | 'install' | null; label: string } {
   switch (s.kind) {
     case 'idle':

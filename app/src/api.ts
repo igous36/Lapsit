@@ -1,14 +1,11 @@
-// 和后端（src-tauri）通信。桌面版走 Tauri 的 invoke / 事件；
-// 在浏览器里调界面时（npm run dev）换成 mock.ts 里的假数据，方便看布局和截图。
+// Backend API
+
 import { convertFileSrc, invoke as tauriInvoke, isTauri } from '@tauri-apps/api/core';
 import { emit as tauriEmit, listen as tauriListen } from '@tauri-apps/api/event';
 import type { UpdateHandle } from './updater';
 
-// ───────────── 类型（和 Rust 端的结构对应） ─────────────
-
 export type PauseReason = 'manual' | 'blocked_app' | 'unfocused' | 'no_input' | 'other_document';
 
-/** 一张画布：文档名，PS 插件连着时带文档 ID */
 export interface DocRef {
   name: string;
   id?: number | null;
@@ -24,7 +21,6 @@ export interface Status {
   session_started_ms?: number | null;
   frames: number;
   active_ms: number;
-  /** 录制范围：只录这些画布；空的表示不限（每张画各录进自己的作品） */
   scope?: DocRef[];
   store_dir: string;
   version: string;
@@ -45,15 +41,12 @@ export type Request =
   | { cmd: 'drop_recent'; minutes: number }
   | { cmd: 'shutdown' };
 
-/** 已绑定软件现在开着的一个窗口（多开文档窗口时让用户选录哪一个） */
 export interface WindowInfo {
   handle: number;
   process: string;
   title: string;
-  /** 从标题认出的文档名；认不出（软件主页、面板等）是 null */
   document: string | null;
   foreground: boolean;
-  /** PS 插件给的文档 ID（插件连着时每个打开的文档一条） */
   doc_id?: number | null;
 }
 
@@ -94,7 +87,6 @@ export interface SessionRow {
   canvas: boolean;
 }
 
-/** 一帧：s 会话下标、q 帧号、t 时间、a 累计活跃时长、w/h 尺寸、j 视图跳动 */
 export interface FrameRow {
   s: number;
   q: number;
@@ -115,7 +107,6 @@ export interface ArtworkDetail {
 export type Aspect = 'Original' | '16:9' | '9:16' | '1:1' | '4:5';
 export type Fill = 'blur' | { color: string };
 
-/** 和 lapsit-core 的 ExportOptions 一致（snake_case） */
 export interface ExportOptions {
   target_secs: number | null;
   speed: number;
@@ -162,7 +153,6 @@ export interface Binding {
   auto_start: boolean;
 }
 
-/** 录制服务的 config.json（只列界面用到的字段，其余原样带回去） */
 export interface Config {
   store_dir: string | null;
   bindings: Binding[];
@@ -200,11 +190,9 @@ export interface PluginStatus {
   installed: 'none' | 'current' | 'outdated';
   version: string | null;
   installedVersion: string | null;
-  /** 本机装的、插件支持的 Photoshop，新的在前 */
   photoshop: string[];
 }
 
-/** Krita 插件读画布的时机 */
 export type KritaPace = 'smooth' | 'balanced' | 'frames';
 
 export interface KritaPluginStatus {
@@ -212,9 +200,7 @@ export interface KritaPluginStatus {
   installed: 'none' | 'current' | 'outdated';
   version: string | null;
   installedVersion: string | null;
-  /** 已在 Krita 设置中启用 */
   enabled: boolean;
-  /** 本机装了（或用过）Krita */
   krita: boolean;
   running: boolean;
 }
@@ -223,15 +209,10 @@ export interface Prefs {
   ffmpegPath: string | null;
   closeToTray: boolean;
   autoUpdate: boolean;
-  /** 导出视频的默认文件夹；null 为“视频\Lapsit” */
   exportDir: string | null;
-  /** 启动时提示安装插件，用户选“暂不安装”时的插件版本 */
   pluginPromptDismissed: string | null;
-  /** 同上，Krita 插件 */
   kritaPromptDismissed?: string | null;
-  /** 主窗口置顶 */
   alwaysOnTop: boolean;
-  /** 上次是深色（新窗口的底色） */
   darkHint: boolean;
 }
 
@@ -246,8 +227,6 @@ export interface CropPreview {
   height: number;
   artwork: string;
 }
-
-// ───────────── 通道：Tauri 或浏览器里的假数据 ─────────────
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 type Listen = <T>(event: string, cb: (payload: T) => void) => Promise<() => void>;
@@ -266,7 +245,6 @@ let checkImpl: CheckUpdate = async () => {
 
 export const inTauri = isTauri();
 
-/** 浏览器里调界面时装上假数据（main.ts 在开发模式下调用） */
 export function useMock(m: { invoke: Invoke; listen: Listen; emit: Emit; src: (p: string) => string; checkUpdate: CheckUpdate }): void {
   invokeImpl = m.invoke;
   listenImpl = m.listen;
@@ -277,26 +255,19 @@ export function useMock(m: { invoke: Invoke; listen: Listen; emit: Emit; src: (p
 
 export const invoke: Invoke = (cmd, args) => invokeImpl(cmd, args);
 export const listen: Listen = (event, cb) => listenImpl(event, cb);
-/** 发给所有窗口（作品改了、设置改了，其他窗口跟着刷新） */
 export const emitAll: Emit = (event, payload) => emitImpl(event, payload);
-/** 查有没有新版本（Tauri 更新插件；地址和公钥在 tauri.conf.json），没有返回 null */
 export const checkForUpdate: CheckUpdate = () => checkImpl();
-/** 本地文件 → 能放进 <img src> 的地址 */
 export const fileSrc = (path: string): string => srcImpl(path);
 
-/** 录制服务现在开着的窗口。老版本录制服务不认这个请求，返回空列表。 */
 export async function recorderWindows(): Promise<WindowInfo[]> {
   const r = (await api.call({ cmd: 'windows' })) as { type?: string; windows?: WindowInfo[] };
   return r?.windows ?? [];
 }
 
-/** 一帧的缩略图 / 原图路径 */
 export function framePath(d: ArtworkDetail, f: FrameRow, kind: 'thumbs' | 'frames'): string {
   const seq = String(f.q).padStart(6, '0');
   return `${d.sessions[f.s].dir}${d.sep}${kind}${d.sep}${seq}.jpg`;
 }
-
-// ───────────── 命令 ─────────────
 
 export const api = {
   snapshot: () => invoke<Snapshot>('recorder_snapshot'),
@@ -323,7 +294,6 @@ export const api = {
   ffmpegSetPath: (path: string) => invoke<void>('ffmpeg_set_path', { path }),
   ffmpegDownload: () => invoke<string>('ffmpeg_download'),
 
-  /** 绘画软件的图标（从装着的 exe 里读出来的 PNG data URL），读不到是 null */
   appIcon: (process: string) => invoke<string | null>('app_icon', { process }),
   appsInstalled: (processes: string[]) => invoke<boolean[]>('apps_installed', { processes }),
   config: () => invoke<ConfigView>('config_get'),
@@ -353,7 +323,6 @@ export const api = {
   restartApp: () => invoke<void>('restart_app'),
 };
 
-/** 后端错误是字符串；其他异常取 message */
 export function errText(e: unknown): string {
   if (typeof e === 'string') return e;
   if (e instanceof Error) return e.message;

@@ -1,7 +1,4 @@
-//! 作品库：列作品、看一张作品的全部帧和会话、重命名、合并、删除。
-//!
-//! 读仓库用只读方式（不拿锁），录制服务在写也能读。改动（重命名、合并、删除）不经过录制服务，
-//! 所以正在录的那张作品不让改（见 recorder::ensure_not_recording）。
+// Artwork library: list, rename, merge, delete
 
 use crate::{assets, paths, recorder};
 use lapsit_core::store::{ArtworkMeta, SessionMeta, Store, StoredFrame};
@@ -9,7 +6,6 @@ use serde::Serialize;
 use std::path::Path;
 use tauri::AppHandle;
 
-/// 画布帧（PS 插件读的）。作品里有画布帧时，封面和导出默认只用它们
 pub fn is_canvas(source: &str) -> bool {
     source != "window"
 }
@@ -26,7 +22,6 @@ pub struct ArtworkSummary {
     pub frames: usize,
     pub active_ms: u64,
     pub bytes: u64,
-    /// 封面：最后一帧的缩略图
     pub cover: Option<String>,
     pub width: u32,
     pub height: u32,
@@ -79,7 +74,6 @@ pub async fn library_list(app: AppHandle) -> Result<Vec<ArtworkSummary>, String>
         assets::allow_store(&app, store.root());
         let mut out = Vec::new();
         for a in store.artworks().map_err(|e| e.to_string())? {
-            // 某张作品读坏了不影响其他作品
             match summarize(&store, &a) {
                 Ok(s) => out.push(s),
                 Err(e) => eprintln!("[lapsit] 读作品 {} 失败：{e}", a.id),
@@ -92,20 +86,14 @@ pub async fn library_list(app: AppHandle) -> Result<Vec<ArtworkSummary>, String>
     .map_err(|e| e.to_string())?
 }
 
-/// 一帧，字段名缩短（一张作品可能有上万帧）
 #[derive(Serialize)]
 pub struct FrameRow {
-    /// 会话序号（sessions 数组里的下标）
     s: usize,
-    /// 帧号
     q: u64,
-    /// 时间（Unix 毫秒）
     t: u64,
-    /// 作品累计活跃时长
     a: u64,
     w: u32,
     h: u32,
-    /// 视图跳动（缩放、平移）
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     j: bool,
 }
@@ -115,7 +103,6 @@ pub struct FrameRow {
 pub struct SessionRow {
     #[serde(flatten)]
     meta: SessionMeta,
-    /// 会话目录，界面拼帧路径用：`<dir>/thumbs/000001.jpg`
     dir: String,
     canvas: bool,
 }
@@ -235,7 +222,6 @@ pub struct CropPreview {
     artwork: String,
 }
 
-/// 画布区域框选用的底图：这个软件最近一次窗口录制的最后一帧（整窗、不裁剪时才是完整窗口）
 #[tauri::command]
 pub async fn binding_preview(
     app: AppHandle,
@@ -271,7 +257,6 @@ pub async fn binding_preview(
     .map_err(|e| e.to_string())?
 }
 
-/// 总占用（设置页显示）
 #[tauri::command]
 pub async fn store_usage() -> Result<u64, String> {
     tauri::async_runtime::spawn_blocking(|| {

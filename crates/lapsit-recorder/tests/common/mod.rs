@@ -1,4 +1,4 @@
-//! 测试共用的假窗口和假捕获。
+// Shared test fakes
 
 #![allow(dead_code)]
 
@@ -15,16 +15,12 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 pub struct World {
     pub window: Option<TargetWindow>,
-    /// 同一个软件额外开着的窗口（多开文档窗口）。
     pub others: Vec<TargetWindow>,
-    /// 前台窗口的句柄。
     pub foreground: Option<u64>,
     pub presence: Presence,
     pub sink: Option<FrameSink>,
     pub captures_started: u32,
-    /// 接下来这么多次开始捕获会失败。
     pub fail_starts: u32,
-    /// 设成 true 模拟捕获线程自己停了。
     pub capture_died: bool,
 }
 

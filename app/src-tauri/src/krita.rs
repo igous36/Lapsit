@@ -1,8 +1,4 @@
-//! Krita 插件的安装：把 krita-plugin 里的 Python 插件复制到 Krita 的插件目录，并在 Krita 的设置里启用。
-//!
-//! Windows 上 Krita 的插件目录是 `%APPDATA%\krita\pykrita`，设置文件是 `%LOCALAPPDATA%\kritarc`，
-//! 启用插件就是 `[python]` 一节里的 `enable_lapsit=true`。不需要管理员权限。
-//! Krita 退出时会把内存里的设置写回 kritarc，所以要在 Krita 关着的时候改，否则会被覆盖。
+// Installs and enables the Krita plugin
 
 use crate::paths;
 use serde::Serialize;
@@ -10,7 +6,6 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 const PLUGIN: &str = "lapsit";
-/// 插件目录里要复制的文件（相对 krita-plugin/）。
 const FILES: &[&str] = &[
     "lapsit.desktop",
     "lapsit/__init__.py",
@@ -27,7 +22,6 @@ fn plugin_source(app: &AppHandle) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    // 开发时用仓库里的
     let exe = std::env::current_exe().ok()?;
     exe.ancestors()
         .map(|a| a.join("krita-plugin"))
@@ -42,7 +36,6 @@ fn kritarc() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("kritarc"))
 }
 
-/// extension.py 里的 `PLUGIN_VERSION = "0.1.0"`。
 fn version_in(text: &str) -> Option<String> {
     text.lines().find_map(|l| {
         let v = l
@@ -59,7 +52,6 @@ fn version_of(dir: &Path) -> Option<String> {
     version_in(&std::fs::read_to_string(dir.join(PLUGIN).join("extension.py")).ok()?)
 }
 
-/// 本机的 Krita：常见安装位置有 krita.exe，或者用过 Krita（有设置文件、资源目录）。
 fn krita_found() -> bool {
     let installed = ["ProgramFiles", "ProgramW6432", "LOCALAPPDATA"]
         .iter()
@@ -95,7 +87,6 @@ fn krita_running() -> bool {
     })
 }
 
-/// kritarc 里这个插件是不是启用了。
 fn enabled_in(rc: &str) -> bool {
     ini_get(rc, "python", &format!("enable_{PLUGIN}"))
         .is_some_and(|v| v.eq_ignore_ascii_case("true"))
@@ -118,8 +109,6 @@ fn ini_get(text: &str, section: &str, key: &str) -> Option<String> {
     None
 }
 
-/// 在 INI 文本里把 `[section]` 下的 `key` 设成 `value`：有就改，没有就加，没有这一节就在末尾加一节。
-/// 其余内容原样保留（Krita 的 kritarc 有几百行）。
 fn ini_set(text: &str, section: &str, key: &str, value: &str) -> String {
     let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut out: Vec<String> = Vec::new();
@@ -130,7 +119,6 @@ fn ini_set(text: &str, section: &str, key: &str, value: &str) -> String {
         let t = line.trim();
         if t.starts_with('[') && t.ends_with(']') {
             if inside && !done {
-                // 上一节就是要找的那节，没有这个键：插在这一节最后一个非空行后面
                 let at = out
                     .iter()
                     .rposition(|l| !l.trim().is_empty())
@@ -175,13 +163,10 @@ fn ini_set(text: &str, section: &str, key: &str, value: &str) -> String {
 #[serde(rename_all = "camelCase")]
 pub struct KritaPluginStatus {
     available: bool,
-    /// none / current / outdated
     installed: &'static str,
     version: Option<String>,
     installed_version: Option<String>,
-    /// 已在 Krita 的设置里启用
     enabled: bool,
-    /// 本机装了（或用过）Krita
     krita: bool,
     running: bool,
 }
@@ -211,7 +196,6 @@ pub fn krita_plugin_status(app: AppHandle) -> KritaPluginStatus {
     }
 }
 
-/// 复制插件、写录制服务位置、在 kritarc 里启用。Krita 开着时不装（退出时会覆盖 kritarc，正在运行的插件也不会换）。
 #[tauri::command]
 pub async fn krita_plugin_install(app: AppHandle) -> Result<(), String> {
     let src = plugin_source(&app).ok_or("安装包未包含 Krita 插件")?;
@@ -236,7 +220,6 @@ fn install(src: &Path, dest: &Path, rc: &Path, recorder: Option<&Path>) -> Resul
         }
         std::fs::copy(src.join(f), &to).map_err(|e| format!("无法复制 {f}：{e}"))?;
     }
-    // 插件第一次在 Krita 里连不上录制服务时，用这个位置把它拉起来；之后录制服务每次连上都会告诉插件
     if let Some(exe) = recorder {
         let json = serde_json::json!({ "path": exe.to_string_lossy() });
         paths::write_atomic(
@@ -281,7 +264,6 @@ mod tests {
         let out = ini_set(rc, "python", "enable_lapsit", "true");
         assert_eq!(out, "[General]\nfoo=1\n\n[python]\nenable_other=true\nenable_lapsit=true\n\n[Theme]\nTheme=Krita dark\n");
         assert!(enabled_in(&out));
-        // 已有这个键（被关掉了）：改成 true，不重复
         let out = ini_set(
             "[python]\r\nenable_lapsit=false\r\n",
             "python",
@@ -289,7 +271,6 @@ mod tests {
             "true",
         );
         assert_eq!(out, "[python]\r\nenable_lapsit=true\r\n");
-        // 没有这一节 / 空文件
         assert_eq!(
             ini_set("[General]\na=1\n", "python", "enable_lapsit", "true"),
             "[General]\na=1\n\n[python]\nenable_lapsit=true\n"
@@ -298,7 +279,6 @@ mod tests {
             ini_set("", "python", "enable_lapsit", "true"),
             "[python]\nenable_lapsit=true\n"
         );
-        // 这一节在最后
         assert_eq!(
             ini_set("[python]\nenable_x=true", "python", "enable_lapsit", "true"),
             "[python]\nenable_x=true\nenable_lapsit=true\n"
@@ -324,7 +304,6 @@ mod tests {
             .contains("lapsit-recorder.exe"));
         assert!(enabled_in(&std::fs::read_to_string(&rc).unwrap()));
         assert!(tmp.path().join("kritarc.lapsit.bak").is_file());
-        // 再装一次（更新）不重复写启用
         install(&src, &dest, &rc, None).unwrap();
         assert_eq!(
             std::fs::read_to_string(&rc)

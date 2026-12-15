@@ -1,7 +1,4 @@
-// 浏览器里调界面用的假后端（npm run dev 后直接用浏览器打开）。桌面版不会加载这个文件。
-// 地址参数：?state=recording|paused|idle|off 录制状态，?ffmpeg=0 没有 ffmpeg，?empty 没有作品，
-// ?update 有新版本（?update=fail 下载失败），?plugin=fail 插件安装失败。
-// 画面是用 canvas 现画的：每张作品一条“越画越完整”的插画。
+// Mock backend for browser preview
 
 import type { ArtworkDetail, ArtworkSummary, Config, DocRef, ExportRequest, FrameRow, Request, SessionRow, Snapshot, Status } from './api';
 import type { UpdateHandle } from './updater';
@@ -37,8 +34,6 @@ const arts: MockArt[] = empty
       { id: 'a5', name: '未标题-1', app: 'Photoshop.exe', hue: 265, frames: 48, sessions: 1, activeMs: 0.3 * HOUR, lastMs: now - 12 * 24 * HOUR, w: 1920, h: 1080, canvas: true },
     ];
 
-// ───────────── 画面 ─────────────
-
 const cache = new Map<string, string>();
 
 function paint(a: MockArt, t: number, size: number): string {
@@ -56,7 +51,6 @@ function paint(a: MockArt, t: number, size: number): string {
   g.fillRect(0, 0, W, H);
   let seed = a.hue * 9301;
   const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
-  // 1. 草稿线
   g.strokeStyle = 'rgba(40,40,60,0.55)';
   g.lineWidth = Math.max(1, W / 300);
   const sketch = Math.min(1, t / 0.25);
@@ -68,7 +62,6 @@ function paint(a: MockArt, t: number, size: number): string {
     g.quadraticCurveTo(x + (rnd() - 0.5) * W * 0.4, y + (rnd() - 0.5) * H * 0.3, x + (rnd() - 0.5) * W * 0.5, y + (rnd() - 0.5) * H * 0.5);
     g.stroke();
   }
-  // 2. 大色块
   const blocks = Math.max(0, Math.min(1, (t - 0.2) / 0.35));
   if (blocks > 0) {
     const sky = g.createLinearGradient(0, 0, 0, H);
@@ -83,7 +76,6 @@ function paint(a: MockArt, t: number, size: number): string {
     g.ellipse(W * 0.5, H * 0.55, W * 0.16, H * 0.22, 0, 0, Math.PI * 2);
     g.fill();
   }
-  // 3. 细节和光
   const detail = Math.max(0, Math.min(1, (t - 0.5) / 0.5));
   for (let i = 0; i < 160 * detail; i++) {
     g.fillStyle = `hsla(${a.hue + rnd() * 60},60%,${50 + rnd() * 40}%,${0.5 + rnd() * 0.5})`;
@@ -102,7 +94,6 @@ function paint(a: MockArt, t: number, size: number): string {
   return url;
 }
 
-/** 路径格式：mock/<作品>/<会话>/<thumbs|frames>/<帧号>.jpg */
 function src(path: string): string {
   const m = path.match(/mock\/(\w+)\/s(\d+)\/(thumbs|frames)\/(\d+)\.jpg$/);
   if (!m) return '';
@@ -166,9 +157,6 @@ function detail(id: string): ArtworkDetail {
   return { summary: summary(a), sessions, frames, sep: '/' };
 }
 
-// ───────────── 录制状态 ─────────────
-
-// 录制范围（主窗口“录制范围”里选的画布）；?scope 预先选好两张
 let mockScope: DocRef[] = q.has('scope') ? [{ name: 'sky.psd', id: 1 }, { name: '角色 - 草稿.psd', id: 3 }] : [];
 
 function status(): Snapshot {
@@ -241,7 +229,6 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
     case 'library_list':
       return r(arts.map(summary));
     case 'apps_installed':
-      // 假装这台电脑没装 SAI2 和 Krita（SAI2 有录过的作品，照样列出）
       return r((args.processes as string[]).map((p) => !['sai2.exe', 'krita.exe'].includes(p.toLowerCase())));
     case 'artwork_detail':
       return r(detail(String(args.id)));
@@ -302,7 +289,6 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
     case 'autostart_get':
       return r(false);
     case 'ps_plugin_status':
-      // ?ps=new 没装插件、?ps=old 插件版本旧：启动时会弹安装提示
       return r({
         available: true,
         installed: q.get('ps') === 'new' ? 'none' : q.get('ps') === 'old' ? 'outdated' : 'current',
@@ -311,7 +297,6 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
         photoshop: ['Adobe Photoshop 2025'],
       });
     case 'krita_plugin_status':
-      // ?krita=new 没装插件、?krita=old 插件版本旧：启动时会弹安装提示
       return r({
         available: true,
         installed: q.get('krita') === 'new' ? 'none' : q.get('krita') === 'old' ? 'outdated' : 'current',
@@ -326,11 +311,9 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
       return r(undefined);
     case 'recorder_call': {
       const req = args.req as Request;
-      // 多开文档窗口时，主窗口会让用户选录哪个
       if (req.cmd === 'windows') {
         return r({
           type: 'windows',
-          // PS 插件连着：每个打开的文档一条，选项卡模式下同在一个窗口里
           windows: [
             { handle: 1, process: 'Photoshop.exe', title: 'sky.psd', document: 'sky.psd', foreground: true, doc_id: 1 },
             { handle: 1, process: 'Photoshop.exe', title: 'moon.psd', document: 'moon.psd', foreground: false, doc_id: 2 },
@@ -353,7 +336,6 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
       return r(a ? { path: framePathOf(a, a.frames - 1, 'frames'), width: a.w, height: a.h, artwork: a.name } : null);
     }
     case 'open_window': {
-      // 浏览器里：新标签页打开对应的界面
       const v = new URLSearchParams({ view: String(args.kind) });
       if (args.arg) v.set('id', String(args.arg));
       if (args.section) localStorage.setItem('lapsit.settingsSection', String(args.section));
@@ -385,7 +367,6 @@ async function listen<T>(event: string, cb: (payload: T) => void): Promise<() =>
   return () => set.delete(cb as Handler);
 }
 
-/** ?update 时假装有新版本 0.3.0，下载 2 秒（?update=fail 时下载失败） */
 async function checkUpdate(): Promise<UpdateHandle | null> {
   const mode = q.get('update');
   await new Promise((ok) => setTimeout(ok, 600));

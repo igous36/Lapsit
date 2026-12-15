@@ -1,4 +1,5 @@
-// 建节点的小工具和图标（Lucide，描边 1.8，和 Peekit 一致）。
+// DOM and icon helpers
+
 import {
   Brush, Check, ChevronDown, ChevronLeft, Circle, Combine, Contrast, Copy, Crop, Download, Ellipsis, Film, Folder, Info, Layers2, LayoutGrid,
   Minus, Moon, PenLine, Pause, Pin, Play, Plus, Power, RotateCcw, Search, Settings, Square, Sun, Trash, Undo2, Upload, X,
@@ -24,9 +25,6 @@ export function on<K extends keyof HTMLElementEventMap>(node: HTMLElement, type:
   return node;
 }
 
-// 图标（2026-12-06）：全部取自 Lucide（lucide.dev，ISC 协议），按需 import，打包时只留用到的。
-// Artikit 家族（Artikit / Peekit / Lapsit）统一规格：24 网格、currentColor 描边 1.8、圆头圆角。
-// 手写字标、录制按钮的三角 / 两竖变形动画不是图标库的事，不走这里。
 export type Icon = IconNode;
 export const ICON_STROKE = 1.8;
 
@@ -79,27 +77,22 @@ export const I = {
   layers: Layers2,
   pin: Pin,
   brush: Brush,
-  // 窗口按钮
   minimize: Minus,
   maximize: Square,
   restore: Copy,
-  // 颜色模式开关轨道上的三个小图标
   themeLight: Sun,
   themeSystem: Contrast,
   themeDark: Moon,
 } satisfies Record<string, Icon>;
 
-/** 图标按钮（圆形，悬停白底） */
 export function iconButton(icon: Icon, label: string, cls = ''): HTMLButtonElement {
   return el('button', { type: 'button', class: `icon-btn ${cls}`.trim(), 'aria-label': label, title: label }, [svgIcon(icon, 18)]);
 }
 
-/** 文字按钮。kind：primary（墨色）/ secondary（白底描边）/ ghost / danger（文字，不用红色底） */
 export function button(text: string, kind: 'primary' | 'secondary' | 'ghost' | 'danger' = 'secondary', icon?: Icon): HTMLButtonElement {
   return el('button', { type: 'button', class: `btn btn--${kind}` }, [icon ? svgIcon(icon, 16) : null, el('span', {}, [text])]);
 }
 
-/** 分段选择（胶囊），选中项墨色 */
 export function segmented<T extends string | number>(
   options: { value: T; label: string; disabled?: boolean }[],
   value: T,
@@ -126,7 +119,6 @@ export function segmented<T extends string | number>(
   return root;
 }
 
-/** 开关 */
 export function toggle(on: boolean, onChange: (v: boolean) => void, label: string): HTMLButtonElement & { set: (v: boolean) => void } {
   const b = el('button', { type: 'button', role: 'switch', class: 'switch', 'aria-label': label }, [el('span', { class: 'switch__knob' })]) as HTMLButtonElement & {
     set: (v: boolean) => void;
@@ -144,7 +136,6 @@ export function toggle(on: boolean, onChange: (v: boolean) => void, label: strin
   return b;
 }
 
-/** 下拉选择（原生 select，样式统一） */
 export function select<T extends string | number>(options: { value: T; label: string }[], value: T, onChange: (v: T) => void, label: string): HTMLSelectElement {
   const s = el('select', { class: 'select', 'aria-label': label }, options.map((o) => el('option', { value: String(o.value) }, [o.label])));
   s.value = String(value);

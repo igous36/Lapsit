@@ -1,4 +1,4 @@
-//! 本地 IPC：一行一个 JSON。Windows 上是命名管道，其他系统是本地 socket。
+// Local IPC
 
 use crate::service::ServiceHandle;
 use interprocess::local_socket::{prelude::*, GenericNamespaced, ListenerOptions, Stream};
@@ -6,7 +6,6 @@ use lapsit_core::protocol::{Request, Response};
 use std::io::{self, BufRead, BufReader, Write};
 use std::thread::JoinHandle;
 
-/// 开始监听。名字被占用（已经有一个录制服务在跑）时返回 `AddrInUse`。
 pub fn serve(name: &str, handle: ServiceHandle) -> io::Result<JoinHandle<()>> {
     let ns = name.to_ns_name::<GenericNamespaced>()?;
     let listener = ListenerOptions::new().name(ns).create_sync()?;
@@ -59,7 +58,6 @@ fn handle_conn(conn: Stream, handle: ServiceHandle) -> io::Result<()> {
     }
 }
 
-/// 客户端。
 pub struct Client {
     reader: BufReader<Stream>,
 }
@@ -77,7 +75,6 @@ impl Client {
         self.read_message()
     }
 
-    /// 读下一条回复或事件。
     pub fn read_message(&mut self) -> io::Result<Response> {
         let mut s = String::new();
         if self.reader.read_line(&mut s)? == 0 {

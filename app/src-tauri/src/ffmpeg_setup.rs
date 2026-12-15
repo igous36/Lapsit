@@ -1,8 +1,4 @@
-//! ffmpeg：导出时才用，不随安装包附带（安装包要小）。
-//!
-//! 找的顺序：设置里指定的 → 数据目录里下载好的（`ffmpeg\ffmpeg.exe`，命令行也找这里）→ 环境变量 LAPSIT_FFMPEG → PATH。
-//! 都没有时在设置里点“下载”：从 GitHub 上 gyan.dev 的发布版下载 essentials 包（GPL，带 libx264 和显卡编码器），
-//! 核对 sha256，只解压 ffmpeg.exe 和许可证。
+// Finds or downloads ffmpeg
 
 use crate::prefs;
 use futures_util::StreamExt;
@@ -32,7 +28,6 @@ pub fn downloaded_path() -> PathBuf {
     crate::paths::ffmpeg_dir().join(exe_name())
 }
 
-/// 现在用哪个 ffmpeg，和它是怎么来的
 pub fn resolve() -> Option<(PathBuf, &'static str)> {
     if let Some(p) = prefs::load()
         .ffmpeg_path
@@ -58,14 +53,13 @@ fn version_of(p: &Path) -> Option<String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        c.creation_flags(0x0800_0000);
     }
     let out = c.output().ok()?;
     let first = String::from_utf8_lossy(&out.stdout)
         .lines()
         .next()?
         .to_string();
-    // "ffmpeg version 9.0.2-essentials_build-www.gyan.dev Copyright ..." → "9.0.2-essentials_build-www.gyan.dev"
     first
         .strip_prefix("ffmpeg version ")
         .map(|r| r.split_whitespace().next().unwrap_or("").to_string())
@@ -75,7 +69,6 @@ fn version_of(p: &Path) -> Option<String> {
 #[serde(rename_all = "camelCase")]
 pub struct FfmpegInfo {
     path: Option<String>,
-    /// custom / downloaded / system
     source: Option<&'static str>,
     version: Option<String>,
     encoders: Vec<&'static str>,
@@ -121,7 +114,6 @@ pub async fn ffmpeg_info() -> FfmpegInfo {
     })
 }
 
-/// 指定一个 ffmpeg（空字符串表示取消指定）
 #[tauri::command]
 pub async fn ffmpeg_set_path(path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -144,7 +136,6 @@ pub async fn ffmpeg_set_path(path: String) -> Result<(), String> {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DownloadProgress {
-    /// download / verify / extract
     stage: &'static str,
     done: u64,
     total: u64,
@@ -215,14 +206,12 @@ async fn download(app: &AppHandle) -> Result<String, String> {
         .await
         .map_err(|e| e.to_string())??;
     let _ = std::fs::remove_file(&zip_path);
-    // 用下载的这份：取消之前指定的路径
     let mut p = prefs::load();
     p.ffmpeg_path = None;
     prefs::save(&p)?;
     Ok(downloaded_path().to_string_lossy().into_owned())
 }
 
-/// 只解压 bin/ffmpeg.exe 和 LICENSE
 fn extract(zip_path: &Path, dir: &Path) -> Result<(), String> {
     let f = std::fs::File::open(zip_path).map_err(|e| e.to_string())?;
     let mut z = zip::ZipArchive::new(f).map_err(|e| format!("解压失败：{e}"))?;

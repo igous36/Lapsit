@@ -1,4 +1,5 @@
-// 发布版没有控制台窗口，在后台安静地跑
+// Recorder entry point
+
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use lapsit_core::protocol::SOCKET_NAME;
@@ -29,7 +30,6 @@ fn main() {
             }
         }
     }
-    // 应用正在装更新（要覆盖这个 exe）：不启动，装完应用会再拉起
     if lapsit_recorder::config::update_in_progress(&data_dir) {
         return;
     }
@@ -48,7 +48,6 @@ fn run(data_dir: PathBuf, socket: &str) -> anyhow::Result<()> {
         std::process::id(),
         log_path.as_deref().map(|p| p.display().to_string()).unwrap_or_else(|| "写不了".into())
     );
-    // 哪个线程崩了都记进日志：发布版没有控制台，不记就什么都看不到
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let thread = std::thread::current().name().unwrap_or("?").to_string();
@@ -74,21 +73,18 @@ fn run(data_dir: PathBuf, socket: &str) -> anyhow::Result<()> {
         lapsit_recorder::log!("这个系统还不支持窗口捕获，录制服务只提供 IPC");
         (lapsit_recorder::platform::UnsupportedPlatform, lapsit_recorder::capture::UnsupportedCapture)
     };
-    // 录 PS、Krita 时优先用插件读画布，插件没连上就用窗口捕获
     let hub = PluginHub::new(PluginApp::Photoshop);
     let krita = PluginHub::new(PluginApp::Krita);
     let plugin_cfg = cfg.plugin.clone();
     let wire = Wire { min_interval_ms: cfg.gate.min_interval_ms, max_edge: plugin_cfg.max_edge, pace: None };
     let krita_wire = Wire { pace: Some(plugin_cfg.krita_pace), ..wire };
     let capture = WithPlugin { hubs: vec![hub.clone(), krita.clone()], fallback: capture };
-    // 录 SAI 时直接读 SAI 内存里的画布，版本不认得就用窗口捕获
     #[cfg(windows)]
     let opener = lapsit_recorder::sai::WinOpener;
     #[cfg(not(windows))]
     let opener = lapsit_recorder::sai::UnsupportedOpener;
     let capture = WithSai::new(opener, cfg.sai.clone(), capture);
     let (svc, handle) = Service::new(cfg, ServiceOptions::default(), store, platform, capture);
-    // Artikit 主页上的 Lapsit 磁贴（装了 Artikit 或 Lapsit 应用时才写）
     let tile_events = handle.events.subscribe();
 
     match ipc::serve(socket, handle) {
@@ -97,7 +93,6 @@ fn run(data_dir: PathBuf, socket: &str) -> anyhow::Result<()> {
             lapsit_recorder::log!("已经有一个录制服务在运行");
             return Ok(());
         }
-        // 另一个录制服务在不同的权限环境里占着这个名字（比如应用容器里启动的那个）时，Windows 报的是拒绝访问
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
             lapsit_recorder::log!("IPC 名字 {socket} 被占用（{e}），多半已经有一个录制服务在运行，这个退出");
             return Ok(());

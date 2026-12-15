@@ -1,10 +1,7 @@
-//! 一帧像素和对它的基本操作。
-//!
-//! 缩小一律用面积平均（每个输出像素取它覆盖的源像素的平均值），不会因为跳采样漏掉细线。
+// Frame pixels and basic operations
 
 use serde::{Deserialize, Serialize};
 
-/// 像素格式。Windows Graphics Capture 给 BGRA，PS 插件给 RGBA。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PixelFormat {
     Bgra8,
@@ -25,7 +22,6 @@ pub enum FrameError {
     TooLarge,
 }
 
-/// 一帧画面，每像素 4 字节，行之间没有填充。
 #[derive(Clone)]
 pub struct Frame {
     pub width: u32,
@@ -40,7 +36,6 @@ impl std::fmt::Debug for Frame {
     }
 }
 
-/// 像素坐标下的矩形。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PixelRect {
     pub x: u32,
@@ -49,7 +44,6 @@ pub struct PixelRect {
     pub height: u32,
 }
 
-/// 相对坐标（0 到 1）下的矩形，绑定里存这个，窗口大小变了也能用。
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RelRect {
     pub x: f32,
@@ -59,7 +53,6 @@ pub struct RelRect {
 }
 
 impl RelRect {
-    /// 换算成某个画面尺寸下的像素矩形，至少 1×1，不会越界。
     pub fn to_pixels(&self, width: u32, height: u32) -> PixelRect {
         let clamp = |v: f32| v.clamp(0.0, 1.0);
         let x0 = (clamp(self.x) * width as f32).round() as u32;
@@ -77,7 +70,6 @@ impl RelRect {
     }
 }
 
-/// 缩小后的灰度图，变化门用它比较。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LumaThumb {
     pub width: u32,
@@ -85,7 +77,6 @@ pub struct LumaThumb {
     pub pixels: Vec<u8>,
 }
 
-/// 一行（或一列）里，每个输出格子覆盖的源像素范围。
 fn spans(src: u32, dst: u32) -> Vec<(u32, u32)> {
     (0..dst)
         .map(|i| {
@@ -108,7 +99,6 @@ impl Frame {
         Ok(Self { width, height, format, data })
     }
 
-    /// 纯色画面，测试和占位用。
     pub fn solid(width: u32, height: u32, format: PixelFormat, rgba: [u8; 4]) -> Self {
         let px = match format {
             PixelFormat::Rgba8 => rgba,
@@ -118,7 +108,6 @@ impl Frame {
         Self { width, height, format, data }
     }
 
-    /// 某个像素的 RGB。
     pub fn rgb_at(&self, x: u32, y: u32) -> [u8; 3] {
         let i = (y as usize * self.width as usize + x as usize) * 4;
         let p = &self.data[i..i + 4];
@@ -128,7 +117,6 @@ impl Frame {
         }
     }
 
-    /// 设某个像素的颜色（测试里画笔画用）。
     pub fn set_rgb(&mut self, x: u32, y: u32, rgb: [u8; 3]) {
         let i = (y as usize * self.width as usize + x as usize) * 4;
         let p = &mut self.data[i..i + 4];
@@ -149,7 +137,6 @@ impl Frame {
         }
     }
 
-    /// 缩成 `width × height` 的灰度图（不保持比例，只用来比较）。
     pub fn luma_thumb(&self, width: u32, height: u32) -> LumaThumb {
         let (ri, gi, bi) = self.rgb_index();
         let xs = spans(self.width, width.min(self.width));
@@ -173,7 +160,6 @@ impl Frame {
         LumaThumb { width: xs.len() as u32, height: ys.len() as u32, pixels }
     }
 
-    /// 缩小到长边不超过 `max_edge`，保持比例；本来就够小时原样返回。
     pub fn downscale_fit(&self, max_edge: u32) -> Frame {
         let long = self.width.max(self.height);
         if long <= max_edge || max_edge == 0 {
@@ -184,7 +170,6 @@ impl Frame {
         self.resize_area(w, h)
     }
 
-    /// 面积平均缩小到指定尺寸（只用于缩小）。
     pub fn resize_area(&self, width: u32, height: u32) -> Frame {
         let xs = spans(self.width, width.min(self.width));
         let ys = spans(self.height, height.min(self.height));
@@ -211,7 +196,6 @@ impl Frame {
         Frame { width: xs.len() as u32, height: ys.len() as u32, format: self.format, data }
     }
 
-    /// 裁出一块。
     pub fn crop(&self, rect: PixelRect) -> Result<Frame, FrameError> {
         if rect.width == 0 || rect.height == 0 {
             return Err(FrameError::Empty);
@@ -228,7 +212,6 @@ impl Frame {
         Ok(Frame { width: rect.width, height: rect.height, format: self.format, data })
     }
 
-    /// 编码成 JPEG。
     pub fn encode_jpeg(&self, quality: u8) -> Result<Vec<u8>, FrameError> {
         if self.width > u16::MAX as u32 || self.height > u16::MAX as u32 {
             return Err(FrameError::TooLarge);
@@ -266,7 +249,6 @@ mod tests {
 
     #[test]
     fn thin_line_survives_downscale() {
-        // 1000×1000 白底上一条 3 像素宽的黑线，缩到 128 后仍能看出来
         let mut f = Frame::solid(1000, 1000, PixelFormat::Bgra8, [255, 255, 255, 255]);
         for y in 0..1000 {
             for x in 500..503 {
@@ -297,7 +279,6 @@ mod tests {
         let c = f.crop(r).unwrap();
         assert_eq!(c.rgb_at(0, 0), [255, 0, 0]);
         assert!(f.crop(PixelRect { x: 8, y: 8, width: 5, height: 5 }).is_err());
-        // 越界的相对矩形会被夹住
         let r = RelRect { x: 0.9, y: 0.9, width: 0.5, height: 0.5 }.to_pixels(10, 10);
         assert_eq!(r, PixelRect { x: 9, y: 9, width: 1, height: 1 });
     }

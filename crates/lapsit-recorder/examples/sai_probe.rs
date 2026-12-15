@@ -1,10 +1,4 @@
-//! 适配新版 SAI2 用的探测工具：找画布链表在 exe 里的偏移和画布结构里各字段的偏移。
-//!
-//! 用法：在 SAI2 里新建一张尺寸特别的画布（比如 1234×567），然后
-//! `cargo run --release -p lapsit-recorder --example sai_probe -- 1234 567`
-//!
-//! 输出 exe 的 MD5、基址；在 exe 映像里找 `*(基址+偏移) = 哨兵`、`*(哨兵) = 画布`、画布里某处是这对宽高的偏移；
-//! 再在画布结构里找各级缓存（`**(画布+k)` 的 +0x10/+0x14 是宽高）和 UTF-16 名字。
+// Probe tool for new SAI2 versions
 
 #[cfg(not(windows))]
 fn main() {
@@ -101,7 +95,6 @@ mod win {
                     continue;
                 }
                 let Some(first) = u64_at(h, sentinel) else { continue };
-                // 链表里前几张画布都看一下
                 let mut c = first;
                 for depth in 0..8 {
                     if !read(h, c, &mut canvas) {
@@ -131,7 +124,6 @@ mod win {
         }
     }
 
-    /// 扫进程所有已提交的可读内存，找连续的两个 i32 = 宽、高；再找 exe 映像里哪些全局变量（一层或两层指针）指到这些结构附近。
     fn deep(h: HANDLE, base: u64, image: u64, w: i32, hgt: i32) {
         use windows::Win32::System::Memory::{VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_GUARD, PAGE_NOACCESS};
         let mut hits: Vec<u64> = Vec::new();
@@ -171,7 +163,6 @@ mod win {
         }
         hits.truncate(2000);
         hits.sort();
-        // 某个值 v 指到某个命中点前 0x1000 字节以内：v 可能是那个结构的起点
         let near = |v: u64| -> Option<u64> {
             let i = hits.partition_point(|&x| x < v);
             hits.get(i).filter(|&&x| x - v < 0x1000).map(|&x| x - v)
@@ -214,7 +205,6 @@ mod win {
     }
 
     fn report_canvas(h: HANDLE, c: u64, canvas: &[u8], w: i32, hgt: i32) {
-        // 各级缓存：**(画布+k) 的 +0x10/+0x14 是宽高，+0x18/+0x1c 是块数
         for k in (0..0x400).step_by(8) {
             let p = u64::from_le_bytes(canvas[k..k + 8].try_into().unwrap());
             let Some(map) = u64_at(h, p) else { continue };
@@ -234,7 +224,6 @@ mod win {
                 println!("  缓存表在 +0x{k:x}：{}（块数 {}×{}）", levels.join(" "), i32_at(&b, 0x18), i32_at(&b, 0x1c));
             }
         }
-        // UTF-16 字符串：连续 4 个以上可打印字符
         let mut big = vec![0u8; 0x1000];
         if read(h, c, &mut big) {
             let mut k = 0;
