@@ -1,6 +1,13 @@
 # Lapsit
 
-Artikit 的延时录制模块
+[![license](https://img.shields.io/badge/license-GPL--3.0-green)](LICENSE)
+[![tauri](https://img.shields.io/badge/tauri-2-blue)](https://tauri.app/)
+[![release](https://img.shields.io/github/v/release/igous36/Lapsit?label=release&color=orange)](../../releases)
+[![platform](https://img.shields.io/badge/platform-Windows-lightgrey)](#下载与安装)
+
+> 轻量化画布延时录制应用，Artikit的录制模块。
+
+Lapsit 是一款兼容Photoshop（24.2 或更新）、SAI 1/2（部分兼容版本）、Krita（5.0 或更新）的**画布延时录制应用**，并汇集了可高度自定义的导出功能。
 
 ## Lapsit 应用（Windows）
 
