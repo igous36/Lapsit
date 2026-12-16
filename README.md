@@ -92,4 +92,4 @@ cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc   # 在 L
 
 ## 许可证
 
-GPL-3.0-or-later。
+本项目基于 **GNU General Public License v3.0** 发布，详见 [LICENSE](LICENSE)。
