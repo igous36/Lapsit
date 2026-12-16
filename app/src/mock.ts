@@ -29,7 +29,7 @@ const arts: MockArt[] = empty
   : [
       { id: 'a1', name: '雨后的站台.psd', app: 'Photoshop.exe', hue: 205, frames: 1240, sessions: 6, activeMs: 9.3 * HOUR, lastMs: now - 60_000, w: 3000, h: 2000, canvas: true },
       { id: 'a2', name: '猫与灯笼.psd', app: 'Photoshop.exe', hue: 28, frames: 612, sessions: 3, activeMs: 4.1 * HOUR, lastMs: now - 26 * HOUR, w: 2000, h: 2800, canvas: true },
-      { id: 'a3', name: '角色设定 · 阿岚.clip', app: 'CLIPStudioPaint.exe', hue: 330, frames: 388, sessions: 2, activeMs: 2.6 * HOUR, lastMs: now - 4 * 24 * HOUR, w: 2480, h: 3508, canvas: false },
+      { id: 'a3', name: '角色设定 · 阿岚.kra', app: 'krita.exe', hue: 330, frames: 388, sessions: 2, activeMs: 2.6 * HOUR, lastMs: now - 4 * 24 * HOUR, w: 2480, h: 3508, canvas: false },
       { id: 'a4', name: '森林速写.sai2', app: 'sai2.exe', hue: 120, frames: 156, sessions: 1, activeMs: 0.9 * HOUR, lastMs: now - 9 * 24 * HOUR, w: 2400, h: 1600, canvas: false },
       { id: 'a5', name: '未标题-1', app: 'Photoshop.exe', hue: 265, frames: 48, sessions: 1, activeMs: 0.3 * HOUR, lastMs: now - 12 * 24 * HOUR, w: 1920, h: 1080, canvas: true },
     ];
@@ -200,7 +200,6 @@ const config: Config = {
   bindings: [
     { name: 'Photoshop', process: 'Photoshop.exe', crop: null, auto_start: true },
     { name: 'PaintTool SAI 2', process: 'sai2.exe', crop: null, auto_start: true },
-    { name: 'Clip Studio Paint', process: 'CLIPStudioPaint.exe', crop: { x: 0.12, y: 0.08, width: 0.7, height: 0.84 }, auto_start: true },
     { name: 'Krita', process: 'krita.exe', crop: null, auto_start: false },
   ],
   gate: { min_interval_ms: 2000 },

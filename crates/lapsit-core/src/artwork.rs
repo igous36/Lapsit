@@ -8,15 +8,14 @@ pub struct ArtworkGuess {
 }
 
 const ART_EXTENSIONS: &[&str] = &[
-    "psd", "psb", "kra", "clip", "sai", "sai2", "ora", "xcf", "mdp", "procreate", "png", "jpg", "jpeg", "tif",
-    "tiff", "webp", "bmp", "cmc", "lip",
+    "psd", "psb", "kra", "sai", "sai2", "ora", "xcf", "mdp", "procreate", "png", "jpg", "jpeg", "tif", "tiff",
+    "webp", "bmp",
 ];
 
 const APP_NAMES: &[&str] = &[
     "adobe photoshop",
     "photoshop",
     "krita",
-    "clip studio paint",
     "painttool sai",
     "sai",
     "medibang paint",
@@ -175,7 +174,7 @@ mod tests {
 
     #[test]
     fn generic_suffix() {
-        assert_eq!(key("CLIPStudioPaint.exe", "Page 1 - CLIP STUDIO PAINT").as_deref(), Some("Page 1"));
+        assert_eq!(key("FireAlpaca.exe", "Page 1 - FireAlpaca").as_deref(), Some("Page 1"));
         assert_eq!(key("krita.exe", "Krita"), None);
         assert_eq!(key("x.exe", "   "), None);
     }
@@ -231,7 +230,7 @@ mod tests {
         assert!(saved("krita.exe", "[*]my cat.kra - Krita"));
         assert!(!saved("Photoshop.exe", "未标题-1 @ 100%(RGB/8) *"));
         assert!(!saved("Photoshop.exe", "Untitled-2 @ 66.7% (Layer 1, RGB/8#)"));
-        assert!(!saved("CLIPStudioPaint.exe", "Page 1 - CLIP STUDIO PAINT"));
+        assert!(!saved("FireAlpaca.exe", "Page 1 - FireAlpaca"));
         assert!(!saved("Photoshop.exe", "v2. final @ 100% (RGB/8)"));
     }
 }
