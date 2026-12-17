@@ -21,7 +21,6 @@ pub fn app_display_name(process: &str) -> String {
         "photoshop.exe" => "Photoshop".into(),
         "sai2.exe" => "SAI 2".into(),
         "sai.exe" => "SAI".into(),
-        "clipstudiopaint.exe" => "Clip Studio Paint".into(),
         "krita.exe" => "Krita".into(),
         _ => {
             let p = process.trim();
