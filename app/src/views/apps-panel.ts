@@ -29,7 +29,7 @@ function iconBox(b: Binding): HTMLElement {
   return box;
 }
 
-const BUILTIN = ['photoshop.exe', 'sai2.exe', 'clipstudiopaint.exe', 'krita.exe'];
+const BUILTIN = ['photoshop.exe', 'sai2.exe', 'krita.exe'];
 
 export class AppsPanel {
   readonly root = el('div', { class: 'panel panel--apps' });

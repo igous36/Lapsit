@@ -46,7 +46,6 @@ impl Default for Config {
             bindings: vec![
                 b("Photoshop", "Photoshop.exe"),
                 b("PaintTool SAI 2", "sai2.exe"),
-                b("Clip Studio Paint", "CLIPStudioPaint.exe"),
                 b("Krita", "krita.exe"),
             ],
             gate: GateConfig::default(),
@@ -78,6 +77,10 @@ pub fn update_in_progress(data_dir: &Path) -> bool {
         .is_some_and(|age| age < UPDATING_MARKER_TTL)
 }
 
+fn is_old_csp_default(b: &Binding) -> bool {
+    b.name == "Clip Studio Paint" && b.process.eq_ignore_ascii_case("CLIPStudioPaint.exe") && b.crop.is_none()
+}
+
 impl Config {
     pub fn store_dir(&self, data_dir: &Path) -> PathBuf {
         self.store_dir.clone().unwrap_or_else(|| data_dir.join("store"))
@@ -86,7 +89,9 @@ impl Config {
     pub fn load_or_init(path: &Path) -> anyhow::Result<Config> {
         if path.exists() {
             let bytes = std::fs::read(path)?;
-            return Ok(serde_json::from_slice(&bytes)?);
+            let mut cfg: Config = serde_json::from_slice(&bytes)?;
+            cfg.bindings.retain(|b| !is_old_csp_default(b));
+            return Ok(cfg);
         }
         let cfg = Config::default();
         if let Some(dir) = path.parent() {
@@ -130,5 +135,20 @@ mod tests {
         assert_eq!(c.store_dir(dir.path()), PathBuf::from("D:/Lapsit"));
         assert!(c.binding("photoshop.exe").unwrap().auto_start);
         assert_eq!(c.gate.min_interval_ms, 2000);
+    }
+
+    #[test]
+    fn drops_old_csp_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.json");
+        std::fs::write(
+            &p,
+            r#"{"bindings":[{"name":"Photoshop","process":"Photoshop.exe"},{"name":"Clip Studio Paint","process":"CLIPStudioPaint.exe"}]}"#,
+        )
+        .unwrap();
+        let c = Config::load_or_init(&p).unwrap();
+        assert_eq!(c.bindings.len(), 1);
+        assert!(c.binding("CLIPStudioPaint.exe").is_none());
+        assert!(Config::default().binding("CLIPStudioPaint.exe").is_none());
     }
 }

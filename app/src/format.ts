@@ -67,7 +67,6 @@ export function appName(process: string | null | undefined): string {
     'photoshop.exe': 'Photoshop',
     'sai2.exe': 'SAI 2',
     'sai.exe': 'SAI',
-    'clipstudiopaint.exe': 'Clip Studio Paint',
     'krita.exe': 'Krita',
   };
   return known[process.toLowerCase()] ?? process.replace(/\.exe$/i, '');
