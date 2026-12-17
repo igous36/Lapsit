@@ -65,7 +65,13 @@
     "longDescription": "画画时在后台录延时，只存画面有变化的帧，画完导出视频。",
     "copyright": "GPL-3.0-or-later",
     "windows": {
-      "nsis": { "languages": ["SimpChinese", "English"], "installMode": "currentUser" }
+      "nsis": {
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": true,
+        "sidebarImage": "nsis/sidebar.bmp",
+        "installerHooks": "nsis/hooks.nsh",
+        "installMode": "currentUser"
+      }
     }
   },
   "plugins": {
